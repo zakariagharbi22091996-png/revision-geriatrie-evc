@@ -385,6 +385,7 @@ V.annales = () => {
 };
 
 V.sujet2025 = () => {
+  if (!AN.corrige?.length) return introuvable();
   const fini = !!g25.fini, r = g25.r || {};
   let pts = 0, max = 0;
   const noteQ = c => { const s = r[c.n] || [], v = c.p.filter(p => p[1] === 1).map(p => p[0]); if (!s.length) return [0, v.length]; let b = 0; for (const p of c.p) { if (p[1] === null) continue; b += p[1] ? (s.includes(p[0]) ? 1 : -.25) : (s.includes(p[0]) ? -.5 : 0); } return [Math.max(0, b), v.length]; };

@@ -118,7 +118,7 @@ function clore() {
   if (!ses) return;
   if (ses.type === 'exam') ses.items.forEach(memoriser);
   const items = ses.items.filter(it => ses.type === 'exam' || it.f), t = total(items);
-  const h = { id: Date.now(), type: ses.type, ex: ses.ex ?? null, titre: ses.titre, note: +sur20(t).toFixed(2), pts: t.pts, max: t.max, plein: t.plein, n: items.length, dur: Math.round(ses.duree / 1000), items };
+  const h = { id: Date.now(), type: ses.type, ex: ses.ex ?? null, titre: ses.titre, note: +sur20(t).toFixed(4), pts: t.pts, max: t.max, plein: t.plein, n: items.length, dur: Math.round(ses.duree / 1000), items };
   hist.unshift(h);
   // on garde tout l'historique des notes, le détail des 25 dernières séances
   hist.forEach((x, i) => { if (i > 24) delete x.items; });
@@ -131,7 +131,7 @@ const refs = r => {
   const a = Array.isArray(r) ? r : [r], p = a.filter(x => typeof x === 'number'), s = a.filter(x => typeof x === 'string' && DB.sources[x]);
   const out = [];
   if (p.length) out.push('p.' + NB + p.join(', '));
-  for (const k of s) out.push(`<a href="${esc(DB.sources[k].u)}" target="_blank" rel="noopener">${esc(DB.sources[k].e)}${DB.sources[k].d ? ', ' + esc(DB.sources[k].d) : ''}</a>`);
+  for (const k of s) out.push(`<a href="${esc(DB.sources[k].u)}" target="_blank" rel="noopener">${esc(DB.sources[k].e)}${DB.sources[k].n ? ', ' + esc(DB.sources[k].n) : ''}${DB.sources[k].d ? ', ' + esc(DB.sources[k].d) : ''}</a>`);
   return out.length ? `<span class="ref">(${out.join(' ; ')})</span>` : '';
 };
 const barre = r => `<div class="barre" role="img" aria-label="${nf(r * 100)} % de réussite"><span style="width:${(r * 100).toFixed(1)}%"></span></div>`;

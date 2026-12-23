@@ -86,11 +86,14 @@ function surprise() {
     vusCh.add(c); out.cas.push(b); nc += b.length; if (nc >= 12) break;
   }
   const par = {}; for (const b of melange(dispo.filter(b => b.length === 1)).sort((x, y) => rang(x) - rang(y))) (par[DB.q[b[0]].c] ??= []).push(b[0]);
+  const tot = DB.chapitres.reduce((s, c) => s + (c.w || .5), 0), pris = {};
+  for (const id of out.cas.flat()) pris[DB.q[id].c] = (pris[DB.q[id].c] || 0) + 1;
+  const poids = c => Math.max(.05, 40 * (chap(c).w || .5) / tot - (pris[c] || 0));   // part visée du thème, moins ce qui est déjà pris
   while (out.iso.length < 40 - nc) {
     const ids = Object.keys(par).filter(c => par[c].length); if (!ids.length) break;
-    let t = ids.reduce((s, c) => s + (chap(c).w || .5), 0) * Math.random(), pick = ids[0];
-    for (const c of ids) { t -= chap(c).w || .5; if (t <= 0) { pick = c; break; } }
-    out.iso.push(par[pick].shift());
+    let t = ids.reduce((s, c) => s + poids(c), 0) * Math.random(), pick = ids[0];
+    for (const c of ids) { t -= poids(c); if (t <= 0) { pick = c; break; } }
+    out.iso.push(par[pick].shift()); pris[pick] = (pris[pick] || 0) + 1;
   }
   const m = Math.ceil(out.iso.length / 2);
   return [...out.iso.slice(0, m), ...out.cas.flat(), ...out.iso.slice(m)];
@@ -342,8 +345,8 @@ V.examens = () => {
   <section class="tete"><div class="wrap"><h1>Examens blancs</h1><p>Comme le vrai : 40 questions, 2 heures, questions isolées et cas cliniques enchaînés, barème officiel.</p>
     <div class="row"><label class="puce"><input type="checkbox" id="chr" ${LS.get('chrono', 1) ? 'checked' : ''} data-a="chr"><span>Chronomètre de 2 heures</span></label></div><p class="small muted">Le temps ne s'écoule que lorsque l'examen est affiché. Le vrai n'a pas de pause.</p></div></section>
   <section class="band"><div class="wrap"><ul class="lignes">
-    ${DB.examens.map(e => ligne(e.n, `Examen blanc ${e.n}`, `${e.a.length + e.b.length} questions isolées, ${pl(e.cas.length, 'cas clinique', 'cas cliniques')}`)).join('')}
-    ${ligne('S', 'Examen surprise', 'Tiré au hasard à chaque fois, avec la répartition des thèmes de 2025')}
+    ${DB.examens.map(e => ligne(e.n, `Examen blanc ${e.n}`, `${e.a.length + e.b.length} questions isolées, ${pl(e.cas.length, 'cas clinique', 'cas cliniques')}, ${new Set([...e.a, ...e.b, ...e.cas.flatMap(k => DB.cas[k].q)].map(i => DB.q[i].c)).size} thèmes sur ${DB.chapitres.length}`)).join('')}
+    ${ligne('S', 'Examen surprise', 'Tiré au hasard à chaque fois, avec un poids par thème inspiré des sujets récents')}
   </ul>
   <p class="muted small" style="margin-top:14px">Les questions d'un examen blanc n'apparaissent dans l'entraînement qu'une fois l'examen terminé. Refaire un examen change les propositions tirées et leur ordre.</p>
   ${hist.length ? `<h2 style="margin:44px 0 12px">Mes résultats</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Séance</th><th class="num">Questions</th><th class="num">Note</th></tr></thead><tbody>${hist.slice(0, 40).map(h => `<tr><td>${new Date(h.id).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</td><td>${h.items ? `<a href="#/resultat/${h.id}">${esc(h.titre)}</a>` : esc(h.titre)}</td><td class="num">${h.n}</td><td class="num">${nf(h.note, 1)}/20</td></tr>`).join('')}</tbody></table></div><button class="link" type="button" data-a="effacer">Effacer toute ma progression</button><div id="confirme"></div>` : ''}

@@ -10,7 +10,8 @@ const NB = '\u00a0';
 const fr = s => esc(s)
   .replace(/ ([:;?!»%])/g, NB + '$1').replace(/« /g, '«' + NB)
   .replace(/(\d) (?=(?:mmHg|mmol|µmol|mg|µg|g|kg|ml|mL|dL|L|cm|mm|m|ans|mois|jours|semaines|heures|h|min|minutes|secondes|s|kcal|UI|points?)(?![\p{L}]))/gu, '$1' + NB)
-  .replace(/([≥≤<>]|&lt;|&gt;) (?=\d)/g, '$1' + NB);
+  .replace(/([≥≤<>]|&lt;|&gt;) (?=\d)/g, '$1' + NB)
+  .replace(/(\d) (?=\d{3}(?!\d))/g, '$1' + NB);
 const nf = (x, d = 0) => Number(x).toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
 const pl = (n, un, plus) => `${nf(n)}${NB}${n > 1 ? plus : un}`;
 const plat = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -61,7 +62,12 @@ function tirer(id) {
   }
   return melange([idx.find(i => q.p[i][1]), ...idx.filter(i => i !== idx.find(j => q.p[j][1])).slice(0, 4)]);
 }
-const examFait = n => hist.some(h => h.type === 'exam' && h.ex === n);
+const compo = e => [...e.a, ...e.cas.flatMap(k => DB.cas[k].q), ...e.b];
+// une copie compte pour un examen si elle partage au moins la moitié de ses questions actuelles ; une vieille copie sans détail compte aussi
+const memeExam = (h, e) => !h.qs || compo(e).filter(id => h.qs.includes(id)).length >= 20;
+const ancien = h => { const e = h.type === 'exam' && DB.examens.find(x => x.n === h.ex); return !!e && !memeExam(h, e); };
+let exFaits = null;   // examens faits, recalculés quand l'historique change
+const examFait = n => (exFaits ??= new Set(DB.examens.filter(e => hist.some(h => h.type === 'exam' && h.ex === e.n && memeExam(h, e))).map(e => e.n))).has(n);
 const libre = q => !q.x || examFait(q.x);
 function blocs(filtre) {
   const out = [], vus = new Set();
@@ -72,7 +78,15 @@ function blocs(filtre) {
   }
   return out;
 }
-const rang = b => Math.min(...b.map(id => !stats[id] ? 0 : stats[id].e ? 1 : 2));
+// les questions d'un même cas restent ensemble, dans l'ordre du cas
+function grouper(ids) {
+  const out = [], par = {};
+  for (const id of ids) { const k = DB.q[id].k; if (!k) out.push([id]); else if (par[k]) par[k].push(id); else out.push(par[k] = [id]); }
+  for (const b of out) if (b.length > 1) { const o = DB.cas[DB.q[b[0]].k].q; b.sort((x, y) => o.indexOf(x) - o.indexOf(y)); }
+  return out;
+}
+// jamais vue, puis ratée, puis réussie ; à égalité, les questions d'approfondissement passent après les autres
+const rang = b => Math.min(...b.map(id => (!stats[id] ? 0 : stats[id].e ? 1 : 2) + (DB.q[id].z ? .5 : 0)));
 function choisir(bs, n, hasard) {
   const a = melange(bs); if (!hasard) a.sort((x, y) => rang(x) - rang(y));
   const out = []; let c = 0;
@@ -113,13 +127,14 @@ function memoriser(it) {
   for (const i of it.o) s.m |= 1 << i;
   stats[it.q] = s; LS.set('stats', stats);
 }
-const aRevoir = () => Object.keys(stats).filter(id => stats[id].e && DB.q[id]);
+const aRevoir = () => Object.keys(stats).filter(id => stats[id].e && DB.q[id] && libre(DB.q[id]));
 function clore() {
   if (!ses) return;
   if (ses.type === 'exam') ses.items.forEach(memoriser);
   const items = ses.items.filter(it => ses.type === 'exam' || it.f), t = total(items);
   const h = { id: Date.now(), type: ses.type, ex: ses.ex ?? null, titre: ses.titre, note: +sur20(t).toFixed(4), pts: t.pts, max: t.max, plein: t.plein, n: items.length, dur: Math.round(ses.duree / 1000), items };
-  hist.unshift(h);
+  if (h.type === 'exam') h.qs = items.map(it => it.q);
+  hist.unshift(h); exFaits = null;
   // on garde tout l'historique des notes, le détail des 25 dernières séances
   hist.forEach((x, i) => { if (i > 24) delete x.items; });
   LS.set('hist', hist); LS.set(CLES[ses.type], null); enc[ses.type] = null; ses = null;
@@ -166,7 +181,8 @@ function correction(it, { titre = '' } = {}) {
 function contexte(items, k) {
   const q = DB.q[items[k].q]; if (!q.k) return q.v ? `<div class="vig"><p>${fr(q.v)}</p></div>` : '';
   const av = DB.cas[q.k].q.slice(0, DB.cas[q.k].q.indexOf(items[k].q)).map(id => DB.q[id].v).filter(Boolean);
-  const rappel = av.length ? `<details class="vig"><summary>Relire le début du cas</summary>${av.map(v => `<p>${fr(v)}</p>`).join('')}</details>` : '';
+  const suite = k > 0 && DB.q[items[k - 1].q].k === q.k && !!q.v;   // la question précédente vient du même cas : le lecteur a déjà le début
+  const rappel = av.length ? `<details class="vig"${suite ? '' : ' open'}><summary>Début du cas${suite ? ` : ${fr(av[0].split(' ').slice(0, 7).join(' '))}…` : ''}</summary>${av.map(v => `<p>${fr(v)}</p>`).join('')}</details>` : '';
   return rappel + (q.v ? `<div class="vig"><p>${fr(q.v)}</p></div>` : '');
 }
 
@@ -199,6 +215,8 @@ V.accueil = () => {
   </div></section>
 
   ${DB.attente ? `<section class="band" style="padding-bottom:0"><div class="wrap"><p class="note"><strong>Première version.</strong> ${pl(DB.chapitres.length, 'fiche prête', 'fiches prêtes')}, encore ${nf(DB.attente)} à venir, avec d'autres examens blancs et le corrigé du QCM 2025. La suite arrive ici, à la même adresse : il suffira de recharger la page. Ta progression est gardée.</p></div></section>` : ''}
+
+  ${DB.actu ? `<section class="band"><div class="wrap"><div class="note maj row between"><p style="flex:1 1 320px"><strong>L'actualité qui peut tomber.</strong> ${fr(DB.actu.accroche)}</p><a class="btn" href="#/actu">Voir les sujets</a></div></div></section>` : ''}
 
   <section class="band"><div class="wrap trio">
     <div><b>${nf(tout.v)}<span class="muted" style="font-size:.5em"> / ${nf(nbQ)}</span></b><span>questions déjà vues</span></div>
@@ -238,19 +256,21 @@ V.accueil = () => {
   </div></section>`;
 };
 
+// [titre long, chapitres, titre court] ; un groupe vide n'est pas affiché
+const groupes = () => [['Dans le livre', c => c.groupe === 'livre', 'Chapitres du livre'], ['Actualité 2026', c => c.groupe === 'actu', 'Actualité 2026'], ["Hors du livre, d'après les sources officielles", c => c.groupe !== 'livre' && c.groupe !== 'actu', 'Hors du livre']]
+  .map(([t, f, c]) => [t, DB.chapitres.filter(f), c]).filter(g => g[1].length);
 function listeChapitres() {
   const l = c => {
     const s = reussite(q => q.c === c.id && libre(q));
     return `<li><a class="ligne" href="#/fiche/${c.id}"><span class="n">${esc(c.num)}</span><span><span class="tt">${fr(c.titre)}</span><span class="ss">${c.pages ? `p.${NB}${c.pages[0]} à ${c.pages[1]}, ` : ''}${s.v} question${s.v > 1 ? 's' : ''} vue${s.v > 1 ? 's' : ''} sur ${s.n}${s.r !== null ? `, ${nf(s.r * 100)}${NB}% des points` : ''}</span></span>${c.tombe ? `<span class="tag">${c.tombe} en 2025</span>` : '<span></span>'}</a></li>`;
   };
-  return `<h3 style="margin:0 0 8px">Dans le livre</h3><ul class="lignes">${DB.chapitres.filter(c => c.groupe === 'livre').map(l).join('')}</ul>
-  ${DB.chapitres.some(c => c.groupe !== 'livre') ? `<h3 style="margin:30px 0 8px">Hors du livre, d'après les sources officielles</h3><ul class="lignes">${DB.chapitres.filter(c => c.groupe !== 'livre').map(l).join('')}</ul>` : ''}
+  return `${groupes().map(([t, a], k) => `<h3 style="margin:${k ? 30 : 0}px 0 8px">${t}</h3><ul class="lignes">${a.map(l).join('')}</ul>`).join('')}
   <p class="muted small" style="margin-top:12px">« 5 en 2025 » : nombre de questions du vrai QCM de gériatrie 2025 rattachées à ce chapitre.</p>`;
 }
 
 V.fiches = () => `
   <section class="tete"><div class="wrap"><h1>Fiches</h1><p>Chaque ligne renvoie à la page du livre ou à sa source officielle.</p>
-  <div class="row"><label class="skip" for="cherche">Chercher dans les fiches</label><input class="champ" id="cherche" type="search" placeholder="Chercher : hypotension orthostatique, Lewy, APA…" autocomplete="off" style="max-width:560px"></div></div></section>
+  <div class="row"><label class="skip" for="cherche">Chercher dans les fiches</label><input class="champ" id="cherche" type="search" placeholder="Chercher : hypotension orthostatique, Lewy, APA…" autocomplete="off" style="max-width:560px">${DB.actu ? '<a class="btn alt" href="#/actu">Actualité 2026</a>' : ''}</div></div></section>
   <section class="band"><div class="wrap" id="res">${listeChapitres()}</div></section>`;
 
 function chercher(txt) {
@@ -280,7 +300,7 @@ V.fiche = id => {
     ${f.annales?.length ? `${h('Déjà tombé')}<ul class="pts">${f.annales.map(a => `<li>${fr(a)}</li>`).join('')}</ul>` : ''}`;
   return `
   <section class="tete"><div class="wrap">
-    <p class="muted" style="margin:0 0 8px">${c.groupe === 'livre' ? `Chapitre ${c.num}, pages ${c.pages[0]} à ${c.pages[1]}` : 'Hors du livre, sources officielles'}</p>
+    <p class="muted" style="margin:0 0 8px">${c.groupe === 'livre' ? `Chapitre ${c.num}, pages ${c.pages[0]} à ${c.pages[1]}` : c.groupe === 'actu' ? 'Actualité 2026, sources officielles' : 'Hors du livre, sources officielles'}</p>
     <h1>${fr(c.titre)}</h1>
     <div class="row noprint">${n ? `<button class="btn" type="button" data-a="chapitre" data-c="${id}">S'entraîner : ${pl(n, 'question', 'questions')}</button>` : ''}<button class="btn alt" type="button" data-a="imprimer">Imprimer</button></div>
     <details class="noprint somm"><summary class="link">Sommaire de la fiche</summary><ol>${som.map((t, i) => `<li><button class="link" type="button" data-a="vers" data-k="s${i}">${fr(t)}</button></li>`).join('')}</ol></details>
@@ -298,12 +318,11 @@ V.qcm = () => {
   <section class="tete"><div class="wrap"><h1>S'entraîner</h1><p>Correction après chaque question. À chaque passage, les propositions et leur ordre changent.</p>
     <div class="row"><button class="btn" type="button" data-a="rapide">20 questions au hasard</button><button class="btn alt" type="button" data-a="revoir" ${rev ? '' : 'disabled'}>Revoir mes erreurs (${nf(rev)})</button><button class="btn alt" type="button" data-a="cas">Cas cliniques</button></div></div></section>
   <section class="band"><form class="wrap stack" id="reglages">
-    <fieldset><legend>Chapitres du livre</legend><div class="puces">${DB.chapitres.filter(c => c.groupe === 'livre').map(puce).join('')}</div></fieldset>
-    <fieldset style="margin-top:28px"><legend>Hors du livre</legend><div class="puces">${DB.chapitres.filter(c => c.groupe !== 'livre').map(puce).join('')}</div></fieldset>
+    ${groupes().map(([, a, t], k) => `<fieldset${k ? ' style="margin-top:28px"' : ''}><legend>${t}</legend><div class="puces">${a.map(puce).join('')}</div></fieldset>`).join('')}
     <fieldset style="margin-top:28px"><legend>Nombre de questions</legend><div class="puces">${[10, 20, 40].map(n => `<label class="puce"><input type="radio" name="n" value="${n}" ${choix.n === n ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div></fieldset>
     <fieldset style="margin-top:28px"><legend>Ordre</legend><div class="puces"><label class="puce"><input type="radio" name="h" value="0" ${choix.h ? '' : 'checked'}><span>Jamais vues d'abord</span></label><label class="puce"><input type="radio" name="h" value="1" ${choix.h ? 'checked' : ''}><span>Au hasard</span></label></div></fieldset>
     <div class="row" style="margin-top:28px"><button class="btn" type="submit">Commencer</button><span class="muted" id="dispo" role="status"></span></div>
-    <p class="muted small">Sans chapitre coché, toutes les questions sont prises. Les questions des examens blancs restent cachées ici tant que l'examen n'a pas été fait.</p>
+    <p class="muted small">Sans chapitre coché, toutes les questions sont prises. Les questions des examens blancs restent cachées ici tant que l'examen n'a pas été fait.${Object.values(DB.q).some(q => q.z) ? ' « Pour aller plus loin » signale une question plus théorique, tirée après les autres.' : ''}</p>
   </form></section>`;
 };
 function lireReglages() { const f = new FormData($('#reglages')); return { ch: f.getAll('ch'), n: +f.get('n') || 20, h: +f.get('h') || 0 }; }
@@ -320,7 +339,7 @@ function vueSeance(type) {
   return `
   <div class="sbar"><div class="wrap"><span><b>${ses.i + 1}</b> / ${ses.items.length} <span class="muted small">${esc(ses.titre)}</span></span><span class="row">${ex ? '<span class="chrono" id="chrono"></span>' : ''}<button class="link" type="button" data-a="quitter">${ex ? 'Pause' : 'Arrêter'}</button></span></div></div>
   <div class="wrap seance">
-    ${sousTitre ? `<p class="tag" style="margin-bottom:12px">${sousTitre}</p>` : ''}
+    ${sousTitre || q.z ? `<p class="tag" style="margin-bottom:12px">${sousTitre || 'Pour aller plus loin'}</p>` : ''}
     ${contexte(ses.items, ses.i)}
     <h2 class="enonce" id="enonce">${fr(q.e)}</h2>
     ${it.f ? correction(it) : `<div class="opts" role="group" aria-labelledby="enonce">${it.o.map((i, j) => `<label class="opt ${it.s.includes(i) ? 'coche' : ''}"><input type="checkbox" data-a="coche" data-i="${i}" ${it.s.includes(i) ? 'checked' : ''}><span class="bub" aria-hidden="true">${LET[j]}</span><span class="txt">${fr(q.p[i][0])}</span></label>`).join('')}</div>`}
@@ -338,7 +357,8 @@ function vueSeance(type) {
 
 V.examens = () => {
   const ligne = (n, titre, texte) => {
-    const h = hist.filter(x => x.type === 'exam' && x.ex === n), cours = enc.exam?.ex === n;
+    const tous = hist.filter(x => x.type === 'exam' && x.ex === n), h = tous.filter(x => !ancien(x)), cours = enc.exam?.ex === n;
+    if (tous.length && !h.length) texte = `Nouvelles questions. Note à la version précédente : <a href="#/resultat/${tous[0].id}">${nf(tous[0].note, 1)}/20</a>`;
     return `<li><div class="ligne"><span class="n">${n === 'S' ? '?' : n}</span><span><span class="tt">${titre}</span><span class="ss">${h.length ? `${h.length > 1 ? 'Dernière note' : 'Note'} : <a href="#/resultat/${h[0].id}">${nf(h[0].note, 1)}/20</a>${h.length > 1 ? `, meilleure : ${nf(Math.max(...h.map(x => x.note)), 1)}/20` : ''}` : texte}</span></span><span class="row">${cours ? '<a class="btn sm" href="#/epreuve">Reprendre</a>' : `<button class="btn sm ${h.length ? 'alt' : ''}" type="button" data-a="examen" data-n="${n}">${h.length ? 'Refaire' : 'Commencer'}</button>`}</span></div></li>`;
   };
   return `
@@ -349,7 +369,7 @@ V.examens = () => {
     ${ligne('S', 'Examen surprise', 'Tiré au hasard à chaque fois, avec un poids par thème inspiré des sujets récents')}
   </ul>
   <p class="muted small" style="margin-top:14px">Les questions d'un examen blanc n'apparaissent dans l'entraînement qu'une fois l'examen terminé. Refaire un examen change les propositions tirées et leur ordre.</p>
-  ${hist.length ? `<h2 style="margin:44px 0 12px">Mes résultats</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Séance</th><th class="num">Questions</th><th class="num">Note</th></tr></thead><tbody>${hist.slice(0, 40).map(h => `<tr><td>${new Date(h.id).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</td><td>${h.items ? `<a href="#/resultat/${h.id}">${esc(h.titre)}</a>` : esc(h.titre)}</td><td class="num">${h.n}</td><td class="num">${nf(h.note, 1)}/20</td></tr>`).join('')}</tbody></table></div><button class="link" type="button" data-a="effacer">Effacer toute ma progression</button><div id="confirme"></div>` : ''}
+  ${hist.length ? `<h2 style="margin:44px 0 12px">Mes résultats</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Séance</th><th class="num">Questions</th><th class="num">Note</th></tr></thead><tbody>${hist.slice(0, 40).map(h => `<tr><td>${new Date(h.id).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</td><td>${h.items ? `<a href="#/resultat/${h.id}">${esc(h.titre)}</a>` : esc(h.titre)}${ancien(h) ? ' (version précédente)' : ''}</td><td class="num">${h.n}</td><td class="num">${nf(h.note, 1)}/20</td></tr>`).join('')}</tbody></table></div><button class="link" type="button" data-a="effacer">Effacer toute ma progression</button><div id="confirme"></div>` : ''}
   </div></section>`;
 };
 
@@ -373,6 +393,19 @@ V.resultat = id => {
   ${h.items ? `<section class="band"><div class="wrap" style="max-width:800px"><h2>Correction</h2>${h.items.map((it, k) => `<div class="corr" id="q${k}">${contexte(h.items, k)}<h3 class="enonce">${k + 1}. ${fr(DB.q[it.q].e)}</h3>${correction(it)}</div>`).join('')}</div></section>` : ''}`;
 };
 
+V.actu = () => {
+  const a = DB.actu; if (!a) return introuvable();
+  const n = blocs(q => libre(q) && chap(q.c).groupe === 'actu').flat().length;
+  const boutons = s => (s.ch || []).filter(chap).map((c, k) => `<a class="btn sm ${k ? 'alt' : ''}" href="#/fiche/${c}">Fiche « ${fr(chap(c).court || chap(c).titre)} »</a>`).join('');
+  return `
+  <section class="tete"><div class="wrap"><h1>Ce qui peut tomber cette année</h1><p>${fr(a.intro)}</p>
+    ${n ? `<div class="row"><button class="btn" type="button" data-a="actu">S'entraîner sur l'actualité (${pl(n, 'question', 'questions')})</button></div>` : ''}</div></section>
+  <article class="band"><div class="wrap"><div class="lecture">
+    <div class="note"><h3>${fr(a.preuve.t)}</h3><ul class="pts" style="margin-top:8px">${a.preuve.l.map(p => `<li>${fr(p[0])} ${refs(p[1])}</li>`).join('')}</ul><p style="margin-top:8px">${fr(a.preuve.fin)}</p></div>
+    ${a.sujets.map((s, k) => `<h2>${k + 1}. ${fr(s.t)}</h2><p class="muted">${fr(s.w)}</p><ul class="pts ess" style="margin-top:8px">${s.l.map(p => `<li>${fr(p)}</li>`).join('')}</ul><p style="margin-top:6px">${refs(s.r)}</p><div class="row" style="margin-top:12px">${boutons(s)}</div>`).join('')}
+  </div></div></article>`;
+};
+
 V.annales = () => {
   const c25 = AN.corrige || [];
   return `
@@ -381,6 +414,7 @@ V.annales = () => {
     <h2 style="margin-bottom:12px">Documents officiels</h2>
     <ul class="lignes">${AN.docs.map(d => `<li><a class="ligne" style="grid-template-columns:minmax(0,1fr)" href="${esc(d.u)}" target="_blank" rel="noopener"><span><span class="tt">${fr(d.t)}</span><span class="ss">${fr(d.d)}</span></span></a></li>`).join('')}</ul>
     <h2 style="margin:44px 0 8px">Ce qui tombe</h2>
+    ${DB.actu ? '<p style="margin-bottom:12px"><a href="#/actu">Et cette année ? Les sujets d\'actualité qui peuvent tomber.</a></p>' : ''}
     <p class="muted" style="margin-bottom:12px">Thèmes relevés dans les sujets de gériatrie 2023, 2024 et 2025, du plus fréquent au moins fréquent. « QCM 2025 » est le vrai QCM de la voie interne. « 2023 », « 2024 » et « 2025 » seuls désignent les questions ouvertes de la voie externe, « pratiques » ses cas cliniques.</p>
     <div class="scroll"><table class="pile dense"><thead><tr><th>Thème</th><th>Où</th><th>Fiche</th></tr></thead><tbody>${AN.themes.map(t => `<tr><td data-l="Thème"><strong>${fr(t.th)}</strong></td><td data-l="Où">${fr(t.ou.join(' ; '))}</td><td data-l="Fiche">${chap(t.ch) ? `<a href="#/fiche/${t.ch}">${fr(chap(t.ch).court || chap(t.ch).titre)}</a>` : '<span class="muted">Fiche à venir</span>'}</td></tr>`).join('')}</tbody></table></div>
     ${AN.hors?.length ? `<h2 style="margin:44px 0 8px">Tombé, mais absent d'ici</h2><p class="muted">Ni le livre ni ces fiches ne traitent ces thèmes. À revoir ailleurs.</p><ul class="pts" style="margin-top:8px">${AN.hors.map(h => `<li><strong>${fr(h[0])}</strong> : ${fr(h[1])}</li>`).join('')}</ul>` : ''}
@@ -414,7 +448,7 @@ const introuvable = () => `<section class="band"><div class="wrap stack"><h1>Pag
 
 /* ---------- Navigation ---------- */
 function aller(h, remplace) { if (location.hash === h) return rendre(); if (remplace) { history.replaceState(null, '', h); rendre(); } else location.hash = h; }
-const TITRES = { fiches: 'Fiches', qcm: 'S\'entraîner', seance: 'Entraînement', epreuve: 'Examen blanc', examens: 'Examens blancs', resultat: 'Résultat', annales: 'Annales', sujet2025: 'QCM 2025' };
+const TITRES = { fiches: 'Fiches', qcm: 'S\'entraîner', seance: 'Entraînement', epreuve: 'Examen blanc', examens: 'Examens blancs', resultat: 'Résultat', annales: 'Annales', sujet2025: 'QCM 2025', actu: 'Actualité 2026' };
 let derniere = null, tic = 0;
 function rendre(garde) {
   clearInterval(minuteur);
@@ -422,7 +456,7 @@ function rendre(garde) {
   main.innerHTML = (Object.hasOwn(V, nom) ? V[nom] : introuvable)(arg);
   document.title = (TITRES[nom] || (nom === 'fiche' && chap(arg)?.titre) || 'Révision gériatrie EVC') + (TITRES[nom] || nom === 'fiche' ? ', gériatrie EVC' : '');
   const enSeance = (nom === 'seance' || nom === 'epreuve') && !!ses;
-  const onglet = { fiche: 'fiches', seance: 'qcm', epreuve: 'examens', resultat: 'examens', sujet2025: 'annales' }[nom] || nom;
+  const onglet = { fiche: 'fiches', seance: 'qcm', epreuve: 'examens', resultat: 'examens', sujet2025: 'annales', actu: 'fiches' }[nom] || nom;
   document.querySelectorAll('[data-nav]').forEach(a => a.dataset.nav === onglet ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   document.body.classList.toggle('en-seance', enSeance);
   if (nom === 'qcm') majDispo();
@@ -460,9 +494,10 @@ const A = {
   chr(b) { LS.set('chrono', b.checked ? 1 : 0); },
   rapide() { entrainer(blocs(libre), 20, 'Entraînement'); },
   cas() { entrainer(blocs(q => libre(q) && q.k), 12, 'Cas cliniques'); },
-  revoir() { const s = new Set(aRevoir()); entrainer([...s].map(id => [id]), 20, 'Mes erreurs'); },
+  actu() { entrainer(blocs(q => libre(q) && chap(q.c).groupe === 'actu'), 40, 'Actualité 2026'); },
+  revoir() { entrainer(grouper(aRevoir()), 20, 'Mes erreurs'); },
   chapitre(b) { entrainer(blocs(q => libre(q) && q.c === b.dataset.c), 20, chap(b.dataset.c).court || chap(b.dataset.c).titre); },
-  refaire(b) { const h = hist.find(x => x.id === +b.dataset.id); const ids = h.items.filter(it => { const n = note(DB.q[it.q], it.o, it.s); return n.pts < n.max; }).map(it => it.q); lancer({ type: 'train', titre: 'Mes erreurs', items: ids.map(item) }); },
+  refaire(b) { const h = hist.find(x => x.id === +b.dataset.id); const ids = h.items.filter(it => { const n = note(DB.q[it.q], it.o, it.s); return n.pts < n.max; }).map(it => it.q); lancer({ type: 'train', titre: 'Mes erreurs', items: grouper(ids).flat().map(item) }); },
   imprimer() { window.print(); },
   coche(b) { const it = ses.items[ses.i], i = +b.dataset.i; it.s = b.checked ? [...new Set([...it.s, i])] : it.s.filter(x => x !== i); b.closest('.opt').classList.toggle('coche', b.checked); sauver(); },
   valider() { const it = ses.items[ses.i]; it.f = 1; memoriser(it); sauver(); rendre(true); $('#enonce').scrollIntoView({ block: 'start' }); main.focus({ preventScroll: true }); },
@@ -476,7 +511,7 @@ const A = {
   voir(b) { $('#q' + b.dataset.k)?.scrollIntoView({ block: 'start' }); },
   plan(b) { faits[b.dataset.d] = b.checked ? 1 : 0; LS.set('plan', faits); b.closest('li').classList.toggle('fait', b.checked); },
   effacer() { demander('Effacer les notes, les questions vues et les erreurs sur cet appareil ? On ne peut pas revenir en arrière.', 'Tout effacer', 'effacerOui'); },
-  effacerOui() { stats = {}; hist = []; faits = {}; ses = null; enc = { exam: null, train: null }; g25 = {}; ['stats', 'hist', 'plan', 'seance', 'examen', 'grille2025', 'choix'].forEach(k => { try { localStorage.removeItem('evcg.' + k); } catch { /* rien à effacer */ } }); rendre(); },
+  effacerOui() { stats = {}; hist = []; exFaits = null; faits = {}; ses = null; enc = { exam: null, train: null }; g25 = {}; ['stats', 'hist', 'plan', 'seance', 'examen', 'grille2025', 'choix'].forEach(k => { try { localStorage.removeItem('evcg.' + k); } catch { /* rien à effacer */ } }); rendre(); },
   g25(b) { g25.r ??= {}; const s = g25.r[b.dataset.q] ??= [], l = b.dataset.l; g25.r[b.dataset.q] = s.includes(l) ? s.filter(x => x !== l) : [...s, l]; LS.set('grille2025', g25); rendre(true); $(`[data-a="g25"][data-q="${b.dataset.q}"][data-l="${l}"]`)?.focus({ preventScroll: true }); },
   g25fin() { g25.fini = 1; LS.set('grille2025', g25); rendre(); },
   g25vide() { g25 = {}; LS.set('grille2025', g25); rendre(); }
@@ -510,7 +545,7 @@ Promise.all(['questions', 'fiches', 'annales'].map(f => fetch(`data/${f}.json`).
     // une séance qui cite une question retirée depuis serait inutilisable
     const casse = l => l?.some(it => !DB.q[it.q] || it.o.some(i => !DB.q[it.q].p[i]));
     for (const t of ['exam', 'train']) if (casse(enc[t]?.items)) { enc[t] = null; LS.set(CLES[t], null); }
-    hist.forEach(h => { if (casse(h.items)) delete h.items; });
+    hist.forEach(h => { if (h.type === 'exam' && h.items) h.qs ??= h.items.map(it => it.q); if (casse(h.items)) delete h.items; });
     rendre();
   })
   .catch(() => { main.innerHTML = '<div class="wrap load stack"><h1>Chargement impossible</h1><p>Vérifie la connexion, puis recharge la page.</p><button class="btn" type="button" onclick="location.reload()">Recharger</button></div>'; });

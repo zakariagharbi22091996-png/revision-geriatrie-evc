@@ -1,8 +1,8 @@
 /* Réseau d'abord, copie locale ensuite : le site reste utilisable sans connexion après une première visite. */
-const CACHE = 'evcg-2';
-const BASE = ['./', 'index.html', 'assets/app.css', 'assets/app.js', 'assets/fonts/hyperlegible.woff2', 'assets/icon.svg', 'data/questions.json', 'data/fiches.json', 'data/annales.json', 'data/examens-avances.json'];
+const CACHE = 'evcg-3';
+const BASE = ['./', 'index.html', 'assets/app.css?v=3', 'assets/app.js?v=3', 'assets/fonts/hyperlegible.woff2', 'assets/icon.svg', 'data/questions.json', 'data/fiches.json', 'data/annales.json', 'data/examens-avances.json'];
 
-self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(BASE)).then(() => self.skipWaiting())));
+self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(BASE.map(path => new Request(path, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('evcg-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);

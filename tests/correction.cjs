@@ -1,4 +1,4 @@
-// Teste une copie neuve et les deux anciens formats de sauvegarde sur petit écran.
+// Teste une copie neuve et les anciens formats de sauvegarde sur petit écran.
 // Utilise un contexte de navigation isolé, sans toucher aux données du navigateur personnel.
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright-core');
@@ -19,7 +19,8 @@ async function verifier(browser) {
     const s = await etat();
     return s.items[s.i];
   };
-  const reponse = page.getByRole('button', { name: 'Voir la réponse', exact: true });
+  const reponse = boutons('valider');
+  const mode = page.locator('.seance select[data-a="mode"]');
   const verifierBouton = async () => {
     await reponse.waitFor();
     assert(await reponse.evaluate(el => {
@@ -44,13 +45,35 @@ async function verifier(browser) {
     assert(apres.f);
   }
   await page.goto(url + '#/examens');
+  assert(await page.locator('input[value="question"]').isChecked());
   await page.locator('[data-n="7"]').tap();
   const debut = await question();
   await verifierBouton();
   const initial = await etat();
-  const q = questions[debut.q];
+  assert.equal(await mode.inputValue(), 'question');
+  assert.equal((await reponse.innerText()).trim(), 'Voir la réponse');
+  await boutons('coche').nth(0).tap();
+  await boutons('coche').nth(2).tap();
+  await boutons('coche').nth(0).tap();
+  await boutons('coche').nth(4).tap();
+  assert.equal((await reponse.innerText()).trim(), 'Valider et corriger');
+  assert.equal(await page.locator('.verd, .exp, #bilan-q').count(), 0);
+  assert.deepEqual((await question()).s, [debut.o[2], debut.o[4]]);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
+  await page.reload();
+  const avantValidation = await question();
+  assert.deepEqual(avantValidation.s, [debut.o[2], debut.o[4]]);
+  assert.equal(await page.locator('.verd, .exp, #bilan-q').count(), 0);
+  await corriger(avantValidation);
+  await mode.selectOption('case');
+  assert.equal(await boutons('coche').count(), 0);
+  await boutons('suiv').tap();
+  const suivante = await question();
+  console.log('OK · Aucun indice avant la validation explicite, choix modifiables et sauvegardés');
+  const q = questions[suivante.q];
   for (const valeur of [0, 1]) {
-    const j = debut.o.findIndex(i => q.p[i][1] === valeur);
+    const j = suivante.o.findIndex(i => q.p[i][1] === valeur);
     const bloc = page.locator('.opts .opt').nth(j);
     await bloc.tap();
     assert((await bloc.locator('.verd').textContent()).startsWith(valeur ? 'Vrai' : 'Faux'));
@@ -59,15 +82,55 @@ async function verifier(browser) {
   }
   assert.equal(await boutons('coche').count(), 3);
   assert.equal((await question()).s.length, 2);
+  await mode.selectOption('question');
+  await boutons('coche').first().tap();
+  assert.equal(await page.locator('.verd').count(), 2);
+  assert.equal(await boutons('coche').count(), 3);
+  assert.equal((await question()).s.length, 3);
   await page.reload();
   const partielle = await question();
   assert.equal(await page.locator('.opt.fini').count(), 2);
+  assert.equal(await mode.inputValue(), 'question');
+  assert.deepEqual((await etat()).items[0], { ...avantValidation, f: 1 });
   await corriger(partielle);
   await boutons('suiv').tap();
   await corriger(await question());
   assert((await page.locator('#bilan-q').innerText()).includes('Sans réponse'));
   assert.equal(await page.evaluate(() => localStorage.getItem('evcg.stats')), null);
-  console.log('OK · Retour immédiat par choix, sélection multiple, reprise et correction sans réponse');
+  console.log('OK · Changement en cours de QCM, maintien des cases révélées, correction sans sélection');
+
+  const ancienne = JSON.parse(JSON.stringify(initial));
+  ancienne.i = 15;
+  ancienne.mode = 'direct';
+  ancienne.items[0].f = 1;
+  ancienne.items[15].m = 1;
+  ancienne.items[15].s = [ancienne.items[15].o[1]];
+  await page.evaluate(s => {
+    localStorage.setItem('evcg.mode', JSON.stringify('direct'));
+    localStorage.setItem('evcg.examen', JSON.stringify(s));
+  }, ancienne);
+  await page.reload();
+  const reprise = await question();
+  const enCours = await etat();
+  assert.equal(enCours.i, 15);
+  assert.equal(enCours.mode, 'question');
+  assert.equal(reprise.m, 1);
+  assert.deepEqual(reprise.o, ancienne.items[15].o);
+  assert.deepEqual(reprise.vues, ancienne.items[15].s);
+  assert.equal(enCours.items[0].f, 1);
+  assert(enCours.reste > ancienne.reste - 10000 && enCours.reste <= ancienne.reste);
+  await boutons('coche').first().tap();
+  assert.equal(await page.locator('.exp').count(), 1);
+  await boutons('quitter').tap();
+  await page.locator('input[value="case"]').check();
+  assert.equal((await etat()).mode, 'case');
+  await page.locator('input[value="question"]').check();
+  await page.locator('a[href="#/epreuve"]').first().tap();
+  assert.equal((await question()).s.length, 2);
+  assert.equal(await page.locator('.exp').count(), 1);
+  assert.equal(await mode.inputValue(), 'question');
+  await corriger(await question());
+  console.log('OK · Migration du mode En direct, chronomètre, marquage et réglage depuis la pause');
 
   for (const immediat of [undefined, false, true]) {
     const copie = { ...initial, i: 14, immediat };
@@ -96,9 +159,24 @@ async function verifier(browser) {
   await page.goto(url + '#/qcm');
   await boutons('rapide').tap();
   await verifierBouton();
+  assert.equal(await mode.inputValue(), 'question');
+  await boutons('coche').first().tap();
+  assert.equal(await page.locator('.verd, .exp').count(), 0);
+  await boutons('coche').first().tap();
   await reponse.tap();
   await page.waitForSelector('#bilan-q');
   assert.equal(await page.locator('.exp').count(), 5);
+  await boutons('suiv').tap();
+  await mode.selectOption('case');
+  await boutons('coche').first().tap();
+  await mode.selectOption('question');
+  await boutons('coche').first().tap();
+  assert.equal(await page.locator('.exp').count(), 1);
+  await page.reload();
+  await page.waitForSelector('.seance');
+  assert.equal(await mode.inputValue(), 'question');
+  assert.equal(await page.locator('.opt.coche').count(), 2);
+  assert.equal(await page.locator('.exp').count(), 1);
   await page.goto(url + '#/sujet2025');
   await boutons('g25corriger').first().tap();
   await page.waitForSelector('#annale1 details[open]');

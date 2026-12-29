@@ -6,13 +6,13 @@ Site de révision pour l'épreuve de gériatrie du 12 janvier 2027 (40 QCM en 2 
 
 ## Choisir quand afficher le corrigé
 
-Le bouton **Voir la réponse** affiche les bonnes réponses en toutes lettres, les cinq explications, leurs sources et les points. Il verrouille la question affichée. On peut l’utiliser même sans cocher de case, auquel cas la question vaut zéro. Ce bouton est aussi disponible dans une ancienne copie en cours, en entraînement et dans la grille des annales 2025.
+Le menu **Correction** au-dessus de la question permet de changer de mode en pleine séance. La copie, la position, les réponses, le marquage et le temps restant sont conservés. Le choix reste mémorisé pour les séances suivantes du même type.
 
-- **En direct** est le mode par défaut pour un nouvel examen. Chaque case cochée affiche aussitôt « Vrai » ou « Faux » et l’explication. Ce choix devient définitif. On peut encore cocher les autres propositions.
-- **Après chaque question** permet de changer de sélection jusqu’à ce qu’on choisisse **Voir la réponse**.
+- **Après validation** est le mode par défaut en examen et en entraînement. Cocher et décocher librement, puis appuyer sur **Valider et corriger** pour afficher les bonnes réponses, les cinq explications, les sources et les points.
+- **Case par case** corrige et verrouille uniquement les nouvelles cases cochées. On peut continuer à répondre aux autres propositions.
 - **À la fin** permet d’avancer avec **Suivante** sans dévoiler le corrigé. Seules les questions dont on demande expressément la correction sont verrouillées avant la remise de la copie.
 
-Pour activer le mode en direct pendant un examen, choisir **Pause**, puis **Reprendre avec correction en direct**. Les réponses déjà cochées sont conservées et verrouillées. Le chronomètre est facultatif dans les trois modes.
+Les anciennes séances « En direct » reprennent en mode **Après validation**. Les cases dont le corrigé était déjà visible et les questions validées restent verrouillées. Pour révéler le corrigé sans cocher de case, **Voir la réponse** reste disponible et la question vaut alors zéro.
 
 ## Les cinq examens avancés
 

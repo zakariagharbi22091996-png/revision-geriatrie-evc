@@ -31,11 +31,18 @@ let enc = { exam: LS.get('examen', null), train: LS.get('seance', null) };   // 
 let ses = null;                     // séance affichée
 let g25 = LS.get('grille2025', {});
 let minuteur = null;
-// Les premières copies n'avaient aucun réglage, puis un booléen « immediat ».
-// On garde leurs choix modifiables jusqu'à la demande du corrigé.
-let mode = LS.get('mode', LS.get('immediat', true) ? 'direct' : 'fin');
-let directQcm = LS.get('directQcm', true);
-const modeSeance = s => s.mode || (s.immediat === false ? 'fin' : 'question');
+const modes = {
+  question: ['Après validation', 'Coche et décoche librement. « Valider et corriger » affiche ensuite le corrigé des cinq propositions.'],
+  case: ['Case par case', 'Chaque nouvelle case cochée est aussitôt corrigée et verrouillée. Tu peux en cocher plusieurs.'],
+  fin: ['À la fin', 'Avance avec « Suivante » pour garder les corrigés pour la fin. Tu peux aussi corriger une seule question sur demande.']
+};
+const modeValide = (type, valeur) => Object.hasOwn(modes, valeur) && (valeur !== 'fin' || type === 'exam');
+const modeSeance = s => modeValide(s.type, s.mode) ? s.mode : s.type === 'exam' && s.immediat === false ? 'fin' : 'question';
+const preference = type => {
+  if (enc[type]) return modeSeance(enc[type]);
+  const m = type === 'exam' ? LS.get('mode', LS.get('immediat', true) ? 'question' : 'fin') : LS.get('modeQcm', 'question');
+  return modeValide(type, m) ? m : 'question';
+};
 
 const EPREUVE = [2027, 0, 12];
 const DUREE = 7200e3;
@@ -119,7 +126,7 @@ function surprise() {
 }
 const item = id => ({ q: id, o: tirer(id), s: [], f: 0, m: 0 });
 function lancer(s) {
-  const correction = s.type === 'exam' ? mode : directQcm ? 'direct' : 'question';
+  const correction = preference(s.type);
   ses = enc[s.type] = { i: 0, duree: 0, mode: correction, ...s };
   sauver(); aller(ROUTES[s.type]);
 }
@@ -142,7 +149,7 @@ function clore() {
   if (ses.type === 'exam') ses.items.forEach(memoriser);
   const items = ses.items.filter(it => ses.type === 'exam' || it.f), t = total(items);
   const h = { id: Date.now(), type: ses.type, ex: ses.ex ?? null, titre: ses.titre, note: +sur20(t).toFixed(4), pts: t.pts, max: t.max, plein: t.plein, n: items.length, dur: Math.round(ses.duree / 1000), items };
-  if (h.type === 'exam') { h.qs = items.map(it => it.q); h.immediat = modeSeance(ses) !== 'fin' || items.some(it => it.f); }
+  if (h.type === 'exam') { h.qs = items.map(it => it.q); h.immediat = modeSeance(ses) !== 'fin' || items.some(it => it.f || it.vues?.length); }
   hist.unshift(h); exFaits = null;
   // on garde tout l'historique des notes, le détail des 25 dernières séances
   hist.forEach((x, i) => { if (i > 24) delete x.items; });
@@ -189,11 +196,11 @@ function bilanQuestion(it) {
     <ul>${justes.map(([lettre, texte]) => `<li><strong>${lettre}.</strong> ${fr(texte)}</li>`).join('')}</ul>
   </div>`;
 }
-function proposition(it, i, j, direct) {
+function proposition(it, i, j) {
   const [texte, vrai, raison, source] = DB.q[it.q].p[i];
   const coche = it.s.includes(i);
   const bulle = `<span class="bub">${LET[j].toUpperCase()}</span><span class="txt">${fr(texte)}</span>`;
-  if (direct && coche) {
+  if (it.vues?.includes(i)) {
     return `<div class="opt coche fini ${vrai ? 'v' : 'f'}" tabindex="-1">
       ${bulle}<span class="verd">${vrai ? 'Vrai · +1' : 'Faux · −0,5'}</span>
       <span class="exp">${fr(raison)} ${refs(source)}</span></div>`;
@@ -242,7 +249,7 @@ V.accueil = () => {
         ${enc.exam || enc.train ? `<a class="btn" href="${ROUTES[enc.exam ? 'exam' : 'train']}">Reprendre : ${esc((enc.exam || enc.train).titre)}</a>` : suivant ? `<button class="btn" type="button" data-a="examen" data-n="${suivant.n}">Commencer l'examen blanc ${suivant.n}</button>` : `<button class="btn" type="button" data-a="examen" data-n="S">Tirer un examen surprise</button>`}
         <a class="btn alt" href="#/fiches">Lire les fiches</a>
       </div>
-      <p class="small" style="margin-top:16px"><a href="#/examens">Examens 7 à 11 · Niveau avancé</a> · Correction en direct, par question ou à la fin.</p>
+      <p class="small" style="margin-top:16px"><a href="#/examens">Examens 7 à 11 · Niveau avancé</a> · Par défaut, la correction apparaît quand tu valides le QCM.</p>
     </div>
     <div>${g}${!enCours && der ? CLE : ''}</div>
   </div></section>
@@ -344,13 +351,22 @@ V.fiche = id => {
   </div></div></article>`;
 };
 
+function choixCorrection(type) {
+  const actif = preference(type);
+  return `<label class="choix-mode">Correction
+    <select data-a="mode" data-type="${type}">${Object.entries(modes).filter(([m]) => modeValide(type, m)).map(([m, [nom]]) =>
+      `<option value="${m}" ${m === actif ? 'selected' : ''}>${nom}</option>`).join('')}</select>
+  </label>`;
+}
+
 V.qcm = () => {
   const rev = aRevoir().length, choix = LS.get('choix', { ch: [], n: 20, h: 0 });
   const puce = c => `<label class="puce"><input type="checkbox" name="ch" value="${c.id}" ${choix.ch.includes(c.id) ? 'checked' : ''}><span>${fr(c.court || c.titre)}</span></label>`;
   return `
-  <section class="tete"><div class="wrap"><h1>S'entraîner</h1><p>« Voir la réponse » affiche le corrigé complet, même sans cocher de case.</p>
-    <label class="choix-direct"><input type="checkbox" data-a="directQcm" ${directQcm ? 'checked' : ''}> Corriger et verrouiller chaque case dès que je la coche</label>
-    <div class="row"><button class="btn" type="button" data-a="rapide">20 questions au hasard</button><button class="btn alt" type="button" data-a="revoir" ${rev ? '' : 'disabled'}>Revoir mes erreurs (${nf(rev)})</button><button class="btn alt" type="button" data-a="cas">Cas cliniques</button></div></div></section>
+  <section class="tete"><div class="wrap"><h1>S'entraîner</h1>
+    ${choixCorrection('train')}
+    <p class="small" id="aide-mode">${modes[preference('train')][1]}</p>
+    <div class="row">${enc.train ? '<a class="btn" href="#/seance">Reprendre ma séance</a>' : ''}<button class="btn" type="button" data-a="rapide">20 questions au hasard</button><button class="btn alt" type="button" data-a="revoir" ${rev ? '' : 'disabled'}>Revoir mes erreurs (${nf(rev)})</button><button class="btn alt" type="button" data-a="cas">Cas cliniques</button></div></div></section>
   <section class="band"><form class="wrap stack" id="reglages">
     ${groupes().map(([, a, t], k) => `<fieldset${k ? ' style="margin-top:28px"' : ''}><legend>${t}</legend><div class="puces">${a.map(puce).join('')}</div></fieldset>`).join('')}
     <fieldset style="margin-top:28px"><legend>Nombre de questions</legend><div class="puces">${[10, 20, 40].map(n => `<label class="puce"><input type="radio" name="n" value="${n}" ${choix.n === n ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div></fieldset>
@@ -369,23 +385,24 @@ function vueSeance(type) {
   ses = enc[type];
   if (!ses) return `<section class="band"><div class="wrap stack"><h1>Aucune séance en cours</h1><p>Choisis un entraînement ou un examen blanc.</p><div class="row"><a class="btn" href="#/qcm">S'entraîner</a><a class="btn alt" href="#/examens">Examens blancs</a></div></div></section>`;
   const it = ses.items[ses.i], q = DB.q[it.q], ex = ses.type === 'exam', der = ses.i === ses.items.length - 1;
-  const rythme = modeSeance(ses), direct = rythme === 'direct', differe = rythme === 'fin';
-  const indication = direct ? 'Chaque case cochée est corrigée et verrouillée. Tu peux en cocher plusieurs.'
-    : differe ? 'Correction à la fin. Tu peux aussi révéler uniquement cette question.'
-    : 'Coche une ou plusieurs cases puis choisis « Voir la réponse ».';
+  const rythme = modeSeance(ses), differe = rythme === 'fin';
+  const indication = rythme !== 'case' && it.vues?.length
+    ? 'Les cases déjà corrigées restent verrouillées. Tu peux modifier les autres jusqu’à la validation.'
+    : modes[rythme][1];
   const sousTitre = q.k ? `Cas clinique, question ${DB.cas[q.k].q.indexOf(it.q) + 1} sur ${DB.cas[q.k].q.length}` : '';
   return `
   <div class="sbar"><div class="wrap"><span><b>${ses.i + 1}</b> / ${ses.items.length} <span class="muted small">${esc(ses.titre)}</span></span><span class="row">${ex ? '<span class="chrono" id="chrono"></span>' : ''}<button class="link" type="button" data-a="quitter">${ex ? 'Pause' : 'Arrêter'}</button></span></div></div>
   <div class="wrap seance">
+    ${choixCorrection(type)}
     ${sousTitre || q.z ? `<p class="tag" style="margin-bottom:12px">${sousTitre || 'Pour aller plus loin'}</p>` : ''}
     ${contexte(ses.items, ses.i)}
     <h2 class="enonce" id="enonce">${fr(q.e)}</h2>
     ${it.f ? correction(it, { titre: bilanQuestion(it) }) : `
       <p class="indication small muted">${indication}</p>
-      <div class="opts" role="group" aria-labelledby="enonce">${it.o.map((i, j) => proposition(it, i, j, direct)).join('')}</div>
+      <div class="opts" role="group" aria-labelledby="enonce">${it.o.map((i, j) => proposition(it, i, j)).join('')}</div>
       <div class="valider-q">
         <button class="btn${differe ? ' alt' : ''}" type="button" data-a="valider" aria-describedby="effet-correction">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>Voir la réponse
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span id="action-correction">${libelleCorrection(it)}</span>
         </button>
         <p id="effet-correction" class="small muted">${effetCorrection(it)}</p>
       </div>`}
@@ -404,14 +421,10 @@ function vueSeance(type) {
   </div>`;
 }
 
+const libelleCorrection = it => it.s.length ? 'Valider et corriger' : 'Voir la réponse';
 const effetCorrection = it => it.s.length ? 'Affiche les 5 explications et fige tes choix.' : 'Sans sélection, cette question vaudra 0 point.';
-const modes = {
-  direct: ['En direct', 'Chaque case cochée affiche aussitôt sa correction et se verrouille. Tu peux en cocher plusieurs.'],
-  question: ['Après chaque question', 'Coche tes réponses, puis appuie sur « Voir la réponse » pour corriger la question.'],
-  fin: ['À la fin', 'Avance avec « Suivante » pour garder les corrigés pour la fin. « Voir la réponse » corrige et verrouille uniquement la question affichée.']
-};
-const aideMode = () => modes[mode][1];
 V.examens = () => {
+  const mode = preference('exam');
   const ligne = (n, titre, texte) => {
     const tous = hist.filter(x => x.type === 'exam' && x.ex === n), h = tous.filter(x => !ancien(x)), cours = enc.exam?.ex === n;
     if (tous.length && !h.length) texte = `Nouvelles questions. Note à la version précédente : <a href="#/resultat/${tous[0].id}">${nf(tous[0].note, 1)}/20</a>`;
@@ -419,12 +432,11 @@ V.examens = () => {
   };
   return `
   <section class="tete reglages-exam"><div class="wrap"><h1>Examens blancs</h1><p>40 QCM en 2 heures · <a href="${esc(DB.sources['cng-bareme-2026'].u)}" target="_blank" rel="noopener">Barème du CNG 2026</a></p>
-    ${enc.exam ? `<div class="note" style="margin-top:16px"><strong>${esc(enc.exam.titre)} en cours</strong> · ${modes[modeSeance(enc.exam)][0]}
-      <div class="row"><a class="btn sm" href="#/epreuve">Reprendre</a>${modeSeance(enc.exam) === 'direct' ? '' : '<button type="button" class="btn sm alt" data-a="activer">Reprendre avec correction en direct</button>'}</div></div>` : ''}
+    ${enc.exam ? `<div class="note row between" style="margin-top:16px"><strong>${esc(enc.exam.titre)} · Question ${enc.exam.i + 1} sur ${enc.exam.items.length}</strong><a class="btn sm" href="#/epreuve">Reprendre</a></div>` : ''}
     <div class="modes">
-    <fieldset><legend>Correction du prochain examen</legend>
+    <fieldset><legend>${enc.exam ? 'Correction de la copie en cours et des suivantes' : 'Quand afficher la correction ?'}</legend>
       <div class="puces">${Object.entries(modes).map(([m, [nom]]) => `<label class="puce"><input type="radio" name="mode" data-a="mode" value="${m}" ${mode === m ? 'checked' : ''}><span>${nom}</span></label>`).join('')}</div>
-      <p class="small" id="aide-mode">${aideMode()}</p>
+      <p class="small" id="aide-mode">${modes[mode][1]}</p>
     </fieldset>
     <div class="temps"><label><input type="checkbox" id="chr" ${LS.get('chrono', 1) ? 'checked' : ''} data-a="chr"> Chronomètre de 2 heures</label>
       <p class="small">Le temps ne s’écoule que pendant l’épreuve affichée.</p></div>
@@ -569,9 +581,21 @@ const A = {
   },
   remplace() { const f = confirmeRemplace; confirmeRemplace = null; f?.(); },
   chr(b) { LS.set('chrono', b.checked ? 1 : 0); },
-  mode(b) { mode = b.value; LS.set('mode', mode); $('#aide-mode').textContent = aideMode(); },
-  directQcm(b) { directQcm = b.checked; LS.set('directQcm', directQcm); },
-  activer() { enc.exam.mode = 'direct'; LS.set('examen', enc.exam); aller(ROUTES.exam); },
+  mode(b) {
+    const type = b.dataset.type || 'exam', m = b.value;
+    if (!modeValide(type, m)) return;
+    LS.set(type === 'exam' ? 'mode' : 'modeQcm', m);
+    if (enc[type]) {
+      enc[type].mode = m;
+      LS.set(CLES[type], enc[type]);
+    }
+    if (b.closest('.seance')) {
+      rendre(true);
+      $('.choix-mode select')?.focus({ preventScroll: true });
+    } else {
+      $('#aide-mode').textContent = modes[m][1];
+    }
+  },
   rapide() { entrainer(blocs(libre), 20, 'Entraînement'); },
   cas() { entrainer(blocs(q => libre(q) && q.k), 12, 'Cas cliniques'); },
   actu() { entrainer(blocs(q => libre(q) && chap(q.c).groupe === 'actu'), 40, 'Actualité 2026'); },
@@ -580,19 +604,22 @@ const A = {
   refaire(b) { const h = hist.find(x => x.id === +b.dataset.id); const ids = h.items.filter(it => { const n = note(DB.q[it.q], it.o, it.s); return n.pts < n.max; }).map(it => it.q); lancer({ type: 'train', titre: 'Mes erreurs', items: grouper(ids).flat().map(item) }); },
   imprimer() { window.print(); },
   coche(b) {
-    const it = ses.items[ses.i], i = +b.dataset.i, direct = modeSeance(ses) === 'direct';
-    if (it.f || (direct && it.s.includes(i))) return;
+    const it = ses.items[ses.i], i = +b.dataset.i, direct = modeSeance(ses) === 'case' && b.checked;
+    if (it.f || it.vues?.includes(i)) return;
     $('#confirme')?.replaceChildren();
     it.s = b.checked ? [...new Set([...it.s, i])] : it.s.filter(x => x !== i);
+    // Changer le mode ne révèle jamais un choix antérieur et ne déverrouille pas une réponse vue.
+    if (direct) (it.vues ??= []).push(i);
     sauver();
     const opt = b.closest('.opt');
+    $('#action-correction').textContent = libelleCorrection(it);
     $('#effet-correction').textContent = effetCorrection(it);
     const passer = $('.passer');
     if (passer) passer.hidden = !!it.s.length;
     if (!direct) { opt.classList.toggle('coche', b.checked); return; }
     // Garder les quatre autres choix disponibles et le même ordre de lettres.
     const j = it.o.indexOf(i), groupe = opt.parentElement;
-    opt.outerHTML = proposition(it, i, j, true);
+    opt.outerHTML = proposition(it, i, j);
     const retour = groupe.children[j];
     retour.focus({ preventScroll: true });
     retour.scrollIntoView({ block: 'nearest' });
@@ -641,12 +668,12 @@ function remplacer(b) {
   (b.closest('li') || b.closest('.row')).after(d); d.querySelector('button').focus();
 }
 
-document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.matches('input')) return; if (b.tagName === 'A') e.preventDefault(); A[b.dataset.a]?.(b); });
-document.addEventListener('change', e => { const b = e.target; if (b.matches('input[data-a]')) A[b.dataset.a]?.(b); if (b.closest('#reglages')) majDispo(); });
+document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.matches('input, select')) return; if (b.tagName === 'A') e.preventDefault(); A[b.dataset.a]?.(b); });
+document.addEventListener('change', e => { const b = e.target; if (b.matches('input[data-a], select[data-a]')) A[b.dataset.a]?.(b); if (b.closest('#reglages')) majDispo(); });
 document.addEventListener('input', e => { if (e.target.id === 'cherche') chercher(e.target.value); });
 document.addEventListener('submit', e => { if (e.target.id !== 'reglages') return; e.preventDefault(); const r = lireReglages(); LS.set('choix', r); entrainer(blocs(q => libre(q) && (!r.ch.length || r.ch.includes(q.c))), r.n, r.ch.length === 1 ? (chap(r.ch[0]).court || chap(r.ch[0]).titre) : 'Entraînement', r.h); });
 document.addEventListener('keydown', e => {
-  if (!ses || !/^#\/(seance|epreuve)/.test(location.hash) || e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input[type=search]')) return;
+  if (!ses || !/^#\/(seance|epreuve)/.test(location.hash) || e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input[type=search], select')) return;
   const it = ses.items[ses.i], k = /^[1-5]$/.test(e.key) ? +e.key - 1 : LET.indexOf(e.key.toLowerCase());
   if (k >= 0 && e.key.length === 1 && !it.f) { const c = document.querySelectorAll('.opts .opt')[k]?.querySelector('input'); if (c) { c.checked = !c.checked; A.coche(c); } e.preventDefault(); }
   else if (e.key === 'Enter' && !e.target.closest('button, a, summary')) {
@@ -656,8 +683,7 @@ document.addEventListener('keydown', e => {
   }
   else if (ses.type === 'exam' && e.key === 'ArrowRight' && ses.i < ses.items.length - 1) {
     if (e.repeat) return;
-    if (!it.f && it.s.length && modeSeance(ses) !== 'fin') A.valider();
-    else A.suiv();
+    A.suiv();
   }
   else if (ses.type === 'exam' && e.key === 'ArrowLeft' && ses.i) A.prec();
 });
@@ -671,7 +697,17 @@ Promise.all(['questions', 'fiches', 'annales', 'examens-avances'].map(f => fetch
     DB = d; FI = f; AN = a;
     // une séance qui cite une question retirée depuis serait inutilisable
     const casse = l => l?.some(it => !DB.q[it.q] || it.o.some(i => !DB.q[it.q].p[i]));
-    for (const t of ['exam', 'train']) if (casse(enc[t]?.items)) { enc[t] = null; LS.set(CLES[t], null); }
+    for (const t of ['exam', 'train']) {
+      const s = enc[t];
+      if (casse(s?.items)) { enc[t] = null; LS.set(CLES[t], null); continue; }
+      // La version 3 révélait chaque case par défaut. Conserver ces corrections,
+      // puis attendre la validation pour les autres cases de la même question.
+      if (s?.mode === 'direct') {
+        for (const it of s.items) if (!it.f && it.s.length) it.vues = [...it.s];
+        s.mode = 'question';
+        LS.set(CLES[t], s);
+      }
+    }
     hist.forEach(h => { if (h.type === 'exam' && h.items) h.qs ??= h.items.map(it => it.q); if (casse(h.items)) delete h.items; });
     rendre();
   })

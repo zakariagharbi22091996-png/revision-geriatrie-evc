@@ -187,8 +187,10 @@ details.vig[open] summary { margin-bottom: 10px; }
 .seance .enonce, .bilan-q, .seance .opt { scroll-margin-top: 70px; }
 .seance .opt { scroll-margin-bottom: 110px; }
 .seance .indication { margin: -4px 0 14px; }
-.choix-direct { display: flex; align-items: center; gap: 10px; cursor: pointer; min-height: 48px; margin-top: 10px; }
-.choix-direct input { width: 21px; height: 21px; flex-shrink: 0; accent-color: var(--pen); }
+.choix-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 16px; font-weight: 700; }
+.choix-mode select { max-width: 100%; min-height: 44px; padding: 6px 12px; color: var(--pen); background: var(--pen-bg); border: 1px solid var(--pen); border-radius: var(--r); cursor: pointer; }
+.tete .choix-mode { margin-top: 16px; }
+.seance .choix-mode { margin: -8px 0 16px; }
 .passer[hidden] { display: none; }
 .seance .txt, .exp, .vig, .enonce { overflow-wrap: anywhere; }
 .modes { margin-top: 20px; display: grid; grid-template-columns: 1.3fr 1fr; gap: 12px 32px; }

@@ -452,7 +452,7 @@ V.examens = () => {
   </div></section>
   <section class="band catalogue"><div class="wrap">
     <h2>Niveau avancé</h2>
-    <p class="muted" style="margin-top:6px">24 QCM isolés et 4 cas de 4 questions par examen, écrits avec ChatGPT le 28 décembre. Chaque réponse cite une page du CNEG ou un texte de la HAS. Leur vérification, proposition par proposition, est en cours.</p>
+    <p class="muted" style="margin-top:6px">24 QCM isolés et 4 cas de 4 questions par examen, écrits avec ChatGPT le 28 décembre. Chaque réponse cite une page du livre ou un texte officiel. Tout a été vérifié le 30 décembre : <a href="#/verif">voir les corrections</a>.</p>
     <details class="origine"><summary class="link">D’où viennent ces cinq sujets ?</summary>
       <p>Les situations cliniques sont fictives. Les questions s’inspirent du QCM et du blanc du CNG de 2025, des sujets de la voie externe de 2023 à 2025 et du manuel <em>Gériatrie</em> du CNEG (5ᵉ édition, 2021). Certaines propositions reprennent la banque d’entraînement du site.</p>
       <p>Le sujet de gériatrie de la session 2026 n’était pas publié le 28 décembre 2026. Les corrections sont pédagogiques et ne constituent pas un corrigé officiel. <a href="#/annales">Consulter les annales du CNG</a></p>

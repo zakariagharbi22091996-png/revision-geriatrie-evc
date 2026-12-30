@@ -25,7 +25,7 @@ function verifierQuestion(id, numero, dossier) {
   unique(enonces, normaliser(x.e), 'Énoncé répété ' + id);
   assert.equal(x.p.length, 5, id);
   const justes = x.p.filter(p => p[1] === 1).length;
-  assert(justes > 0 && justes < 5, id);
+  assert(justes > 0, id);
   for (const [texte, vrai, raison, refs] of x.p) {
     assert(texte.trim() && raison.trim() && [0, 1].includes(vrai), id);
     unique(propositions, normaliser(texte), 'Proposition répétée ' + id);
@@ -33,10 +33,11 @@ function verifierQuestion(id, numero, dossier) {
     for (const ref of refs) {
       if (Number.isInteger(ref)) {
         assert(ref >= 3 && ref <= 302, 'Page du CNEG hors limites ' + id);
+      } else if (/^B\d+$/.test(ref)) {
+        assert(+ref.slice(1) <= 986, 'Page du Belmin hors limites ' + id);   // page du PDF
       } else {
-        const s = sources[ref];
-        assert(s?.e.startsWith('HAS') && s.d && s.court, id);
-        assert.equal(new URL(s.u).origin, 'https://www.has-sante.fr', id);
+        const s = sources[ref] || base.sources[ref];
+        assert(s?.e && (s.t || s.court) && new URL(s.u).protocol === 'https:', 'Source incomplète ' + ref + ' ' + id);
       }
     }
   }

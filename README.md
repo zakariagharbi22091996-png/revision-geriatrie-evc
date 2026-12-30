@@ -6,8 +6,8 @@ Site de révision pour l'épreuve de gériatrie du 12 janvier 2027 (40 QCM en 2 
 
 ## Contenu du site
 
-- 34 fiches : 17 suivent les chapitres du livre du CNEG (*Gériatrie*, 5e édition, 2021), 14 viennent de sources officielles et 3 portent sur l'actualité 2026.
-- 922 QCM corrigés proposition par proposition. Chaque réponse renvoie à une page d'un des deux livres ou à une source officielle. L'ordre des réponses change à chaque passage.
+- 35 fiches : 17 suivent les chapitres du livre du CNEG (*Gériatrie*, 5e édition, 2021), 1 viennent de *Gériatrie pour le praticien* (Belmin, Chassagne et Friocourt, 3e édition, 2019), 14 viennent de sources officielles et 3 portent sur l'actualité 2026.
+- 937 QCM corrigés proposition par proposition. Chaque réponse renvoie à une page d'un des deux livres ou à une source officielle. L'ordre des réponses change à chaque passage.
 - 12 examens blancs de 40 questions, sans question commune, et un examen surprise, au [barème publié par le CNG pour 2026](https://www.cng.sante.fr/documents/bareme-qcm-evc-2026) : la série initiale (1 à 6), les cinq examens avancés (7 à 11) et l'examen transversal (12).
 - 188 de ces questions viennent d'une banque préparée avec ChatGPT : chaque proposition a été vérifiée dans les livres ou les textes officiels, et corrigée si besoin. La liste des corrections est sur le site.
 - Une page « Ce qui peut tomber cette année » : douze sujets d'actualité, chacun avec sa source. C'est un pari argumenté, pas une fuite.
@@ -30,7 +30,7 @@ Les anciennes séances « En direct » reprennent en mode **Après validation**.
 
 ## Les cinq examens avancés
 
-Chaque examen de la série 7 à 11 propose 24 QCM isolés et 4 cas cliniques progressifs de 4 questions. Les 1 000 propositions sont commentées et renvoient à une page du manuel du CNEG ou à une publication de la HAS. Chaque cas se termine par une synthèse. Ils ont été écrits avec ChatGPT le 28 décembre 2026. Leur vérification, proposition par proposition, est en cours.
+Chaque examen de la série 7 à 11 propose 24 QCM isolés et 4 cas cliniques progressifs de 4 questions. Les 1 000 propositions sont commentées et renvoient à une page du manuel du CNEG ou à une publication de la HAS. Chaque cas se termine par une synthèse. Ils ont été écrits avec ChatGPT le 28 décembre 2026. Leurs propositions ont été vérifiées une par une le 30 décembre 2026, dans le livre et les textes officiels. Les corrections sont listées sur le site.
 
 Les simulations s’inspirent du QCM et du blanc de 2025, de la voie externe de 2023 à 2025, du manuel et de la banque d’entraînement du site. Les cas sont fictifs et les corrections sont pédagogiques, sans validation officielle.
 

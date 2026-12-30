@@ -1,6 +1,6 @@
 /* Réseau d'abord, copie locale ensuite : le site reste utilisable sans connexion après une première visite. */
 const CACHE = 'evcg-1';
-const BASE = ['./', 'index.html', 'assets/app.css', 'assets/app.js', 'assets/fonts/hyperlegible.woff2', 'assets/icon.svg', 'data/questions.json', 'data/fiches.json', 'data/annales.json'];
+const BASE = ['./', 'index.html', 'assets/app.css', 'assets/app.js', 'assets/livres.js', 'assets/fonts/hyperlegible.woff2', 'assets/icon.svg', 'data/questions.json', 'data/fiches.json', 'data/annales.json', 'data/verif.json'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(BASE)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));

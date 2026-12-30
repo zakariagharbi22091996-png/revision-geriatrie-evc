@@ -3,6 +3,7 @@
 'use strict';
 
 /* ---------- Outils ---------- */
+const ICI = document.currentScript.src;
 const $ = (s, r = document) => r.querySelector(s);
 const main = $('#main');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,13 +24,14 @@ const LS = {
 };
 
 /* ---------- État ---------- */
-let DB, FI, AN;
+let DB, FI, AN, VE;
 let stats = LS.get('stats', {});   // par question : n essais, p points, x maximum, k réussites de suite, e à revoir, m propositions déjà vues
 let hist = LS.get('hist', []);     // examens et séances terminés
 let faits = LS.get('plan', {});
 let enc = { exam: LS.get('examen', null), train: LS.get('seance', null) };   // un examen en cours survit à un entraînement
 let ses = null;                     // séance affichée
 let g25 = LS.get('grille2025', {});
+let lus = LS.get('lus', {});        // dernière page ouverte de chaque livre
 let minuteur = null;
 
 const EPREUVE = [2027, 0, 12];
@@ -116,8 +118,8 @@ const item = id => ({ q: id, o: tirer(id), s: [], f: 0, m: 0 });
 function lancer(s) { ses = enc[s.type] = { i: 0, duree: 0, ...s }; sauver(); aller(ROUTES[s.type]); }
 function lancerExamen(n, chrono) {
   const e = DB.examens.find(x => x.n === n);
-  const ids = n === 'S' ? surprise() : [...melange(e.a), ...melange(e.cas).flatMap(c => DB.cas[c].q), ...melange(e.b)];
-  lancer({ type: 'exam', ex: n, titre: n === 'S' ? 'Examen surprise' : `Examen blanc ${n}`, items: ids.map(item), reste: chrono ? DUREE : null });
+  const ids = n === 'S' ? surprise() : e.fixe ? compo(e) : [...melange(e.a), ...melange(e.cas).flatMap(c => DB.cas[c].q), ...melange(e.b)];
+  lancer({ type: 'exam', ex: n, titre: n === 'S' ? 'Examen surprise' : e.titre || `Examen blanc ${n}`, items: ids.map(item), reste: chrono ? DUREE : null });
 }
 function memoriser(it) {
   const n = note(DB.q[it.q], it.o, it.s), plein = n.pts === n.max;
@@ -142,10 +144,12 @@ function clore() {
 }
 
 /* ---------- Morceaux d'interface ---------- */
+// p : page du livre pour le CNEG, page du PDF pour le Belmin
+const pageLivre = (l, p, txt, cl = 'pg') => `<button class="${cl}" type="button" data-a="page" data-l="${l}" data-p="${p}" aria-label="Ouvrir le ${DB.livres[l].court}, page ${p}">${txt}</button>`;
 const refs = r => {
-  const a = Array.isArray(r) ? r : [r], p = a.filter(x => typeof x === 'number'), s = a.filter(x => typeof x === 'string' && DB.sources[x]);
-  const out = [];
-  if (p.length) out.push('p.' + NB + p.join(', '));
+  const a = Array.isArray(r) ? r : [r], s = a.filter(x => typeof x === 'string' && DB.sources[x]);
+  const out = [], liste = (l, nom, ps) => { if (ps.length) out.push(`<span>${nom} p.${NB}${ps.map(p => pageLivre(l, p, p)).join(', ')}</span>`); };
+  liste('G', 'CNEG', a.filter(x => typeof x === 'number')); liste('B', 'Belmin', a.filter(x => /^B\d+$/.test(x)).map(x => +x.slice(1)));
   for (const k of s) out.push(`<a href="${esc(DB.sources[k].u)}" target="_blank" rel="noopener">${esc(DB.sources[k].e)}${DB.sources[k].n ? ', ' + esc(DB.sources[k].n) : ''}${DB.sources[k].d ? ', ' + esc(DB.sources[k].d) : ''}</a>`);
   return out.length ? `<span class="ref">(${out.join(' ; ')})</span>` : '';
 };
@@ -207,7 +211,7 @@ V.accueil = () => {
       <p class="lead">Mardi 12 janvier 2027, de 10${NB}h à 12${NB}h. 40 QCM à 5 propositions, en 2 heures.</p>
       <p class="jours">${j > 0 ? `<b>${j}</b> <span>${j > 1 ? 'jours' : 'jour'} pour réviser</span>` : j === 0 ? '<b>Jour J</b>' : '<span>Épreuve passée</span>'}</p>
       <div class="row">
-        ${enc.exam || enc.train ? `<a class="btn" href="${ROUTES[enc.exam ? 'exam' : 'train']}">Reprendre : ${esc((enc.exam || enc.train).titre)}</a>` : suivant ? `<button class="btn" type="button" data-a="examen" data-n="${suivant.n}">Commencer l'examen blanc ${suivant.n}</button>` : `<button class="btn" type="button" data-a="examen" data-n="S">Tirer un examen surprise</button>`}
+        ${enc.exam || enc.train ? `<a class="btn" href="${ROUTES[enc.exam ? 'exam' : 'train']}">Reprendre : ${esc((enc.exam || enc.train).titre)}</a>` : suivant ? `<button class="btn" type="button" data-a="examen" data-n="${suivant.n}">Commencer : ${esc(suivant.titre || `examen blanc ${suivant.n}`)}</button>` : `<button class="btn" type="button" data-a="examen" data-n="S">Tirer un examen surprise</button>`}
         <a class="btn alt" href="#/fiches">Lire les fiches</a>
       </div>
     </div>
@@ -217,6 +221,8 @@ V.accueil = () => {
   ${DB.attente ? `<section class="band" style="padding-bottom:0"><div class="wrap"><p class="note"><strong>Première version.</strong> ${pl(DB.chapitres.length, 'fiche prête', 'fiches prêtes')}, encore ${nf(DB.attente)} à venir, avec d'autres examens blancs et le corrigé du QCM 2025. La suite arrive ici, à la même adresse : il suffira de recharger la page. Ta progression est gardée.</p></div></section>` : ''}
 
   ${DB.actu ? `<section class="band"><div class="wrap"><div class="note maj row between"><p style="flex:1 1 320px"><strong>L'actualité qui peut tomber.</strong> ${fr(DB.actu.accroche)}</p><a class="btn" href="#/actu">Voir les sujets</a></div></div></section>` : ''}
+
+  ${VE ? `<section class="band"><div class="wrap"><div class="note row between"><p style="flex:1 1 320px"><strong>Tes questions ChatGPT sont vérifiées.</strong> ${fr(VE.accroche)}</p><a class="btn" href="#/verif">Voir les corrections</a></div></div></section>` : ''}
 
   <section class="band"><div class="wrap trio">
     <div><b>${nf(tout.v)}<span class="muted" style="font-size:.5em"> / ${nf(nbQ)}</span></b><span>questions déjà vues</span></div>
@@ -257,7 +263,7 @@ V.accueil = () => {
 };
 
 // [titre long, chapitres, titre court] ; un groupe vide n'est pas affiché
-const groupes = () => [['Dans le livre', c => c.groupe === 'livre', 'Chapitres du livre'], ['Actualité 2026', c => c.groupe === 'actu', 'Actualité 2026'], ["Hors du livre, d'après les sources officielles", c => c.groupe !== 'livre' && c.groupe !== 'actu', 'Hors du livre']]
+const groupes = () => [['Dans le CNEG', c => c.groupe === 'livre', 'Chapitres du CNEG'], ['Dans le Belmin', c => c.groupe === 'belmin', 'Chapitres du Belmin'], ['Actualité 2026', c => c.groupe === 'actu', 'Actualité 2026'], ["Hors des livres, d'après les sources officielles", c => c.groupe === 'hors', 'Hors des livres']]
   .map(([t, f, c]) => [t, DB.chapitres.filter(f), c]).filter(g => g[1].length);
 function listeChapitres() {
   const l = c => {
@@ -300,7 +306,7 @@ V.fiche = id => {
     ${f.annales?.length ? `${h('Déjà tombé')}<ul class="pts">${f.annales.map(a => `<li>${fr(a)}</li>`).join('')}</ul>` : ''}`;
   return `
   <section class="tete"><div class="wrap">
-    <p class="muted" style="margin:0 0 8px">${c.groupe === 'livre' ? `Chapitre ${c.num}, pages ${c.pages[0]} à ${c.pages[1]}` : c.groupe === 'actu' ? 'Actualité 2026, sources officielles' : 'Hors du livre, sources officielles'}</p>
+    <p class="muted" style="margin:0 0 8px">${c.groupe === 'livre' ? `CNEG, chapitre ${c.num}, pages ${c.pages[0]} à ${c.pages[1]}` : c.groupe === 'actu' ? 'Actualité 2026, sources officielles' : c.groupe === 'belmin' ? fr(c.belmin) : 'Hors des livres, sources officielles'}</p>
     <h1>${fr(c.titre)}</h1>
     <div class="row noprint">${n ? `<button class="btn" type="button" data-a="chapitre" data-c="${id}">S'entraîner : ${pl(n, 'question', 'questions')}</button>` : ''}<button class="btn alt" type="button" data-a="imprimer">Imprimer</button></div>
     <details class="noprint somm"><summary class="link">Sommaire de la fiche</summary><ol>${som.map((t, i) => `<li><button class="link" type="button" data-a="vers" data-k="s${i}">${fr(t)}</button></li>`).join('')}</ol></details>
@@ -316,8 +322,9 @@ V.qcm = () => {
   const puce = c => `<label class="puce"><input type="checkbox" name="ch" value="${c.id}" ${choix.ch.includes(c.id) ? 'checked' : ''}><span>${fr(c.court || c.titre)}</span></label>`;
   return `
   <section class="tete"><div class="wrap"><h1>S'entraîner</h1><p>Correction après chaque question. À chaque passage, les propositions et leur ordre changent.</p>
-    <div class="row"><button class="btn" type="button" data-a="rapide">20 questions au hasard</button><button class="btn alt" type="button" data-a="revoir" ${rev ? '' : 'disabled'}>Revoir mes erreurs (${nf(rev)})</button><button class="btn alt" type="button" data-a="cas">Cas cliniques</button></div></div></section>
+    <div class="row"><button class="btn" type="button" data-a="rapide">20 questions au hasard</button><button class="btn alt" type="button" data-a="revoir" ${rev ? '' : 'disabled'}>Revoir mes erreurs (${nf(rev)})</button><button class="btn alt" type="button" data-a="cas">Cas cliniques</button>${relues().length ? `<button class="btn alt" type="button" data-a="relues">Questions ChatGPT corrigées (${nf(relues().flat().length)})</button>` : ''}</div></div></section>
   <section class="band"><form class="wrap stack" id="reglages">
+    <fieldset style="margin-bottom:28px"><legend><label for="mot">Un mot précis</label></legend><input class="champ" id="mot" name="mot" type="search" placeholder="lithium, zona, Lewy, escarre…" autocomplete="off" style="max-width:420px"></fieldset>
     ${groupes().map(([, a, t], k) => `<fieldset${k ? ' style="margin-top:28px"' : ''}><legend>${t}</legend><div class="puces">${a.map(puce).join('')}</div></fieldset>`).join('')}
     <fieldset style="margin-top:28px"><legend>Nombre de questions</legend><div class="puces">${[10, 20, 40].map(n => `<label class="puce"><input type="radio" name="n" value="${n}" ${choix.n === n ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div></fieldset>
     <fieldset style="margin-top:28px"><legend>Ordre</legend><div class="puces"><label class="puce"><input type="radio" name="h" value="0" ${choix.h ? '' : 'checked'}><span>Jamais vues d'abord</span></label><label class="puce"><input type="radio" name="h" value="1" ${choix.h ? 'checked' : ''}><span>Au hasard</span></label></div></fieldset>
@@ -325,8 +332,12 @@ V.qcm = () => {
     <p class="muted small">Sans chapitre coché, toutes les questions sont prises. Les questions des examens blancs restent cachées ici tant que l'examen n'a pas été fait.${Object.values(DB.q).some(q => q.z) ? ' « Pour aller plus loin » signale une question plus théorique, tirée après les autres.' : ''}</p>
   </form></section>`;
 };
-function lireReglages() { const f = new FormData($('#reglages')); return { ch: f.getAll('ch'), n: +f.get('n') || 20, h: +f.get('h') || 0 }; }
-function majDispo() { const r = lireReglages(), n = blocs(q => libre(q) && (!r.ch.length || r.ch.includes(q.c))).flat().length; $('#dispo').textContent = pl(n, 'question disponible', 'questions disponibles'); }
+const relues = () => blocs(q => libre(q) && q.o);
+function lireReglages() { const f = new FormData($('#reglages')); return { ch: f.getAll('ch'), n: +f.get('n') || 20, h: +f.get('h') || 0, mot: plat(f.get('mot') || '').trim() }; }
+// un cas clinique est gardé en entier dès qu'une de ses questions contient le mot
+const aMot = (b, mot) => !mot || b.some(id => { const q = DB.q[id], t = plat([q.e, q.v, q.r, q.th, ...q.p.map(p => p[0])].join(' ')); return mot.split(/\s+/).every(m => t.includes(m)); });
+const choisis = r => blocs(q => libre(q) && (!r.ch.length || r.ch.includes(q.c))).filter(b => aMot(b, r.mot));
+function majDispo() { const r = lireReglages(), n = choisis(r).flat().length; $('#dispo').textContent = pl(n, 'question disponible', 'questions disponibles'); }
 function entrainer(bs, n, titre, h) { const ids = choisir(bs, n, h); if (ids.length) lancer({ type: 'train', titre, items: ids.map(item) }); }
 
 V.seance = () => vueSeance('train');
@@ -365,7 +376,7 @@ V.examens = () => {
   <section class="tete"><div class="wrap"><h1>Examens blancs</h1><p>Comme le vrai : 40 questions, 2 heures, questions isolées et cas cliniques enchaînés, barème officiel.</p>
     <div class="row"><label class="puce"><input type="checkbox" id="chr" ${LS.get('chrono', 1) ? 'checked' : ''} data-a="chr"><span>Chronomètre de 2 heures</span></label></div><p class="small muted">Le temps ne s'écoule que lorsque l'examen est affiché. Le vrai n'a pas de pause.</p></div></section>
   <section class="band"><div class="wrap"><ul class="lignes">
-    ${DB.examens.map(e => ligne(e.n, `Examen blanc ${e.n}`, `${e.a.length + e.b.length} questions isolées, ${pl(e.cas.length, 'cas clinique', 'cas cliniques')}, ${new Set([...e.a, ...e.b, ...e.cas.flatMap(k => DB.cas[k].q)].map(i => DB.q[i].c)).size} thèmes sur ${DB.chapitres.length}`)).join('')}
+    ${DB.examens.map(e => ligne(e.n, e.titre || `Examen blanc ${e.n}`, e.texte ? fr(e.texte) : `${e.a.length + e.b.length} questions isolées, ${pl(e.cas.length, 'cas clinique', 'cas cliniques')}, ${new Set(compo(e).map(i => DB.q[i].c)).size} thèmes sur ${DB.chapitres.length}`)).join('')}
     ${ligne('S', 'Examen surprise', 'Tiré au hasard à chaque fois, avec un poids par thème inspiré des sujets récents')}
   </ul>
   <p class="muted small" style="margin-top:14px">Les questions d'un examen blanc n'apparaissent dans l'entraînement qu'une fois l'examen terminé. Refaire un examen change les propositions tirées et leur ordre.</p>
@@ -384,6 +395,7 @@ V.resultat = id => {
     <div><h1 style="font-size:clamp(24px,3.6vw,34px)">${esc(h.titre)}</h1>
       <p class="score" style="margin-top:14px">${nf(h.note, 1)}<small> / 20</small></p>
       <p class="lead">${nf(h.pts, h.pts % 1 ? 2 : 0)} points sur ${nf(h.max)}. ${pl(h.plein, 'question parfaite', 'questions parfaites')} sur ${h.n}, en ${d}.</p>
+      ${h.type === 'exam' ? `<p class="muted" style="margin-top:10px">En « tout ou rien » (question juste seulement si tout est juste) : ${nf(h.plein / h.n * 20, 1)}/20.</p>` : ''}
       ${h.type === 'exam' ? `<p style="margin-top:10px">${h.note <= 6 ? 'Sous la barre : 6/20 ou moins est éliminatoire.' : h.note < 10 ? 'Au-dessus de la note éliminatoire (6/20), sous la moyenne.' : 'Au-dessus de la moyenne.'}</p>` : ''}
       <div class="row">${ko.length ? `<button class="btn" type="button" data-a="refaire" data-id="${h.id}">Refaire les ${ko.length} ratées</button>` : ''}<a class="btn alt" href="#/${h.type === 'exam' ? 'examens' : 'qcm'}">${h.type === 'exam' ? 'Autres examens' : 'Nouvel entraînement'}</a></div>
     </div>
@@ -444,11 +456,60 @@ V.sujet2025 = () => {
   </div></section>`;
 };
 
+/* Bibliographie : les deux livres, leur sommaire, et le PDF de l'utilisateur ouvert à la bonne page */
+let lecteur = null, presents = {};
+const livres = () => lecteur ??= import(new URL('livres.js', ICI).href).then(m => m.preparer({ livres: DB.livres, esc, fr, nf, garder(l, p) { lus[l] = p; LS.set('lus', lus); } })).catch(e => { lecteur = null; throw e; });
+const cite = l => Object.values(DB.q).filter(q => q.p.some(p => p[3].some(x => l === 'G' ? typeof x === 'number' : /^B\d+$/.test(x)))).length;
+const lignesSom = (l, mot) => {
+  const L = DB.livres[l], k = plat(mot || '').trim(), num = /^\d+$/.test(k), li = L.som.filter(c => !k || (num ? c[2] === +k : k.split(/\s+/).every(m => plat(c[1]).includes(m))));
+  return li.length ? li.map(c => `<li><span class="n">${c[2]}</span><span>${fr(c[1])}${c[4].filter(chap).map(id => ` <a class="small" href="#/fiche/${id}">fiche ${esc(chap(id).court || chap(id).titre)}</a>`).join(',')}</span>${pageLivre(l, l === 'G' ? c[0] - L.dec : c[0], `p.${NB}${l === 'G' ? c[0] - L.dec : c[0]}`, 'link')}</li>`).join('') : '<li><span></span><span class="muted">Aucun chapitre avec ce mot dans son titre.</span></li>';
+};
+function sommaire(l, mot) { $('#som-' + l).innerHTML = lignesSom(l, mot); $(`[data-a="fouiller"][data-l="${l}"]`).hidden = plat(mot).trim().length < 3; }
+const boutonsLivre = l => presents[l]
+  ? `<div class="row">${pageLivre(l, lus[l] ? (l === 'G' ? lus[l] - DB.livres.G.dec : lus[l]) : 1, lus[l] ? `Reprendre p.${NB}${l === 'G' ? lus[l] - DB.livres.G.dec : lus[l]}` : 'Ouvrir', 'btn')}<button class="btn alt" type="button" data-a="retirer" data-l="${l}">Retirer</button></div><p class="muted small">Ton PDF est rangé sur cet appareil : ${esc(presents[l].nom)}, ${nf(presents[l].mo)}${NB}Mo.</p>`
+  : `<div class="row"><label class="btn fichier">Choisir mon PDF<input type="file" accept="application/pdf,.pdf" data-pdf="${l}"></label></div><p class="muted small" role="status" id="etat-${l}">À faire une fois. Le fichier reste sur ton appareil, il n'est pas envoyé.</p>`;
+async function etatLivres() { try { presents = await (await livres()).presents(); } catch { presents = {}; } for (const l of Object.keys(DB.livres)) { const z = $('#pdf-' + l); if (z) z.innerHTML = boutonsLivre(l); } }
+V.biblio = () => {
+  const ed = {}; for (const s of Object.values(DB.sources)) (ed[s.e] ??= []).push(s);
+  const autres = Object.entries(ed).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], 'fr'));
+  return `
+  <section class="tete"><div class="wrap"><h1>Bibliographie</h1><p>Les deux livres de base. Choisis tes PDF une fois : ensuite, un clic sur une page citée ouvre le livre au bon endroit.</p></div></section>
+  <section class="band"><div class="wrap deux">${Object.entries(DB.livres).map(([l, L]) => `
+    <article class="livre">
+      <div class="dos dos-${l}" aria-hidden="true"><b>${esc(L.court)}</b><span>${L.an}</span></div>
+      <div class="stack"><h2>${fr(L.titre)}</h2>
+        <p>${fr(L.par)}. ${L.ed}, ${fr(L.editeur)}, ${L.an}.<br><span class="muted small">ISBN ${L.isbn}. ${nf(L.n)} pages dans le PDF. ${nf(cite(l))} questions du site s'appuient dessus.</span></p>
+        ${L.note ? `<p class="note small">${fr(L.note)}</p>` : ''}
+        <div id="pdf-${l}" class="stack">${boutonsLivre(l)}</div>
+      </div>
+      <div class="som"><label for="cs-${l}"><b>Sommaire</b></label>
+        <input class="champ" id="cs-${l}" type="search" data-som="${l}" placeholder="Chapitre, numéro ou mot" autocomplete="off">
+        <button class="link" type="button" data-a="fouiller" data-l="${l}" hidden>Chercher ce mot dans tout le livre</button>
+        <div id="trouve-${l}" aria-live="polite"></div>
+        <ul class="chaps" id="som-${l}">${lignesSom(l, '')}</ul></div>
+    </article>`).join('')}</div></section>
+  <section class="band"><div class="wrap"><h2>Textes officiels et recommandations</h2>
+    <p class="muted" style="margin:10px 0 14px">${pl(Object.keys(DB.sources).length, 'document cité', 'documents cités')} dans les fiches et les corrections, surtout pour ce qui a changé depuis les livres.</p>
+    ${autres.map(([e, a]) => `<details class="srcs"><summary><b>${fr(e)}</b> <span class="muted">(${a.length})</span></summary><ul class="pts">${a.map(s => `<li><a href="${esc(s.u)}" target="_blank" rel="noopener">${fr(s.t)}</a>${s.d ? `, ${esc(s.d)}` : ''}</li>`).join('')}</ul></details>`).join('')}
+  </div></section>`;
+};
+V.verif = () => {
+  if (!VE) return introuvable();
+  const TYPE = { faux: ['Réponse fausse', 'ko'], perime: ['Dépassé', 'ko'], sans_preuve: ['Sans preuve, remplacée', 'ko'], ambigu: ['Ambiguë, reformulée', ''], note: ['Explication corrigée', ''], page: ['Page corrigée', 'pen'] };
+  return `
+  <section class="tete"><div class="wrap"><h1>Tes questions ChatGPT, vérifiées</h1><p>${fr(VE.intro)}</p><div class="row"><a class="btn" href="#/examens">Faire l'examen corrigé</a>${relues().length ? '<button class="btn alt" type="button" data-a="relues">S\'entraîner sur les autres</button>' : ''}</div></div></section>
+  <section class="band"><div class="wrap trio">${VE.bilan.map(b => `<div><b>${esc(b[0])}</b><span>${fr(b[1])}</span></div>`).join('')}</div></section>
+  <section class="band"><div class="wrap"><div class="lecture">
+    ${VE.points.map(p => `<h2>${fr(p.t)}</h2><ul class="pts">${p.l.map(x => `<li>${fr(x)}</li>`).join('')}</ul>`).join('')}
+    ${VE.blocs.map(b => `<h2>${fr(b.t)}</h2><p class="muted">${fr(b.s)}</p>${b.q.map(q => `<div class="vq"><h3>${fr(q.n)}</h3><p>${fr(q.e)}</p><ul class="pts">${q.c.map(c => `<li><span class="tag ${TYPE[c[1]][1]}">${c[0]}. ${TYPE[c[1]][0]}</span> ${fr(c[2])}</li>`).join('')}${q.r ? `<li>${fr(q.r)}</li>` : ''}</ul></div>`).join('')}`).join('')}
+  </div></div></section>`;
+};
+
 const introuvable = () => `<section class="band"><div class="wrap stack"><h1>Page introuvable</h1><p>Ce lien ne mène à rien ici.</p><a class="btn" href="#/">Retour à l'accueil</a></div></section>`;
 
 /* ---------- Navigation ---------- */
 function aller(h, remplace) { if (location.hash === h) return rendre(); if (remplace) { history.replaceState(null, '', h); rendre(); } else location.hash = h; }
-const TITRES = { fiches: 'Fiches', qcm: 'S\'entraîner', seance: 'Entraînement', epreuve: 'Examen blanc', examens: 'Examens blancs', resultat: 'Résultat', annales: 'Annales', sujet2025: 'QCM 2025', actu: 'Actualité 2026' };
+const TITRES = { fiches: 'Fiches', qcm: 'S\'entraîner', seance: 'Entraînement', epreuve: 'Examen blanc', examens: 'Examens blancs', resultat: 'Résultat', annales: 'Annales', sujet2025: 'QCM 2025', actu: 'Actualité 2026', biblio: 'Bibliographie', verif: 'Questions ChatGPT vérifiées' };
 let derniere = null, tic = 0;
 function rendre(garde) {
   clearInterval(minuteur);
@@ -456,10 +517,11 @@ function rendre(garde) {
   main.innerHTML = (Object.hasOwn(V, nom) ? V[nom] : introuvable)(arg);
   document.title = (TITRES[nom] || (nom === 'fiche' && chap(arg)?.titre) || 'Révision gériatrie EVC') + (TITRES[nom] || nom === 'fiche' ? ', gériatrie EVC' : '');
   const enSeance = (nom === 'seance' || nom === 'epreuve') && !!ses;
-  const onglet = { fiche: 'fiches', seance: 'qcm', epreuve: 'examens', resultat: 'examens', sujet2025: 'annales', actu: 'fiches' }[nom] || nom;
+  const onglet = { fiche: 'fiches', seance: 'qcm', epreuve: 'examens', resultat: 'examens', sujet2025: 'annales', actu: 'fiches', verif: 'examens' }[nom] || nom;
   document.querySelectorAll('[data-nav]').forEach(a => a.dataset.nav === onglet ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   document.body.classList.toggle('en-seance', enSeance);
   if (nom === 'qcm') majDispo();
+  if (nom === 'biblio') etatLivres();
   if (enSeance) { tic = Date.now(); battre(); minuteur = setInterval(battre, 1000); }
   if (!garde) { scrollTo(0, 0); if (derniere !== null) main.focus({ preventScroll: true }); }
   derniere = nom;
@@ -499,6 +561,20 @@ const A = {
   chapitre(b) { entrainer(blocs(q => libre(q) && q.c === b.dataset.c), 20, chap(b.dataset.c).court || chap(b.dataset.c).titre); },
   refaire(b) { const h = hist.find(x => x.id === +b.dataset.id); const ids = h.items.filter(it => { const n = note(DB.q[it.q], it.o, it.s); return n.pts < n.max; }).map(it => it.q); lancer({ type: 'train', titre: 'Mes erreurs', items: grouper(ids).flat().map(item) }); },
   imprimer() { window.print(); },
+  relues() { entrainer(relues(), 20, 'Questions ChatGPT corrigées'); },
+  async page(b) { const l = b.dataset.l, p = +b.dataset.p; try { (await livres()).ouvrir(l, l === 'G' ? p + DB.livres.G.dec : p, b.dataset.mot); } catch { alert('Le lecteur ne se charge pas. Vérifie la connexion, puis réessaie.'); } },
+  async retirer(b) { await (await livres()).retirer(b.dataset.l); etatLivres(); },
+  async fouiller(b) {
+    const l = b.dataset.l, mot = $('#cs-' + l).value.trim(), z = $('#trouve-' + l), li = [];
+    if (!presents[l]) { z.innerHTML = '<p class="muted small">Choisis d\'abord ton PDF, juste au-dessus.</p>'; return; }
+    z.innerHTML = '<p class="muted small">Recherche dans le livre…</p><ul class="chaps"></ul>'; const ul = $('ul', z), etat = $('p', z);
+    const n = await (await livres()).chercher(l, mot, r => {
+      if (r.attente) { etat.textContent = `Page ${r.p} sur ${DB.livres[l].n}, ${pl(r.n, 'page trouvée', 'pages trouvées')}`; return; }
+      if (r.n > 150) return;
+      const p = l === 'G' ? r.p - DB.livres.G.dec : r.p; ul.insertAdjacentHTML('beforeend', `<li><span></span><span class="small">…${esc(r.avant)}<mark>${esc(r.mot)}</mark>${esc(r.apres)}…</span>${pageLivre(l, p, `p.${NB}${p}`, 'link').replace('data-a=', `data-mot="${esc(mot)}" data-a=`)}</li>`);
+    }).catch(() => -1);
+    if (n !== null && z.isConnected) etat.textContent = n < 0 ? 'La recherche a échoué.' : n ? `« ${mot} » : ${pl(n, 'page', 'pages')}${n > 150 ? ', les 150 premières ici' : ''}.` : `« ${mot} » n'est pas dans ce livre.`;
+  },
   coche(b) { const it = ses.items[ses.i], i = +b.dataset.i; it.s = b.checked ? [...new Set([...it.s, i])] : it.s.filter(x => x !== i); b.closest('.opt').classList.toggle('coche', b.checked); sauver(); },
   valider() { const it = ses.items[ses.i]; it.f = 1; memoriser(it); sauver(); rendre(true); $('#enonce').scrollIntoView({ block: 'start' }); main.focus({ preventScroll: true }); },
   suiv() { bouger(ses.i + 1); }, prec() { bouger(ses.i - 1); }, saut(b) { bouger(+b.dataset.k); },
@@ -511,7 +587,7 @@ const A = {
   voir(b) { $('#q' + b.dataset.k)?.scrollIntoView({ block: 'start' }); },
   plan(b) { faits[b.dataset.d] = b.checked ? 1 : 0; LS.set('plan', faits); b.closest('li').classList.toggle('fait', b.checked); },
   effacer() { demander('Effacer les notes, les questions vues et les erreurs sur cet appareil ? On ne peut pas revenir en arrière.', 'Tout effacer', 'effacerOui'); },
-  effacerOui() { stats = {}; hist = []; exFaits = null; faits = {}; ses = null; enc = { exam: null, train: null }; g25 = {}; ['stats', 'hist', 'plan', 'seance', 'examen', 'grille2025', 'choix'].forEach(k => { try { localStorage.removeItem('evcg.' + k); } catch { /* rien à effacer */ } }); rendre(); },
+  effacerOui() { stats = {}; hist = []; exFaits = null; faits = {}; ses = null; enc = { exam: null, train: null }; g25 = {}; ['stats', 'hist', 'plan', 'seance', 'examen', 'grille2025', 'choix', 'lus'].forEach(k => { try { localStorage.removeItem('evcg.' + k); } catch { /* rien à effacer */ } }); rendre(); },
   g25(b) { g25.r ??= {}; const s = g25.r[b.dataset.q] ??= [], l = b.dataset.l; g25.r[b.dataset.q] = s.includes(l) ? s.filter(x => x !== l) : [...s, l]; LS.set('grille2025', g25); rendre(true); $(`[data-a="g25"][data-q="${b.dataset.q}"][data-l="${l}"]`)?.focus({ preventScroll: true }); },
   g25fin() { g25.fini = 1; LS.set('grille2025', g25); rendre(); },
   g25vide() { g25 = {}; LS.set('grille2025', g25); rendre(); }
@@ -525,11 +601,24 @@ function remplacer(b) {
 }
 
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.matches('input')) return; if (b.tagName === 'A') e.preventDefault(); A[b.dataset.a]?.(b); });
+document.addEventListener('livre', () => etatLivres());
+document.addEventListener('change', async e => {
+  const b = e.target, l = b.dataset?.pdf; if (!l || !b.files[0]) return;
+  const s = $('#etat-' + l); s.textContent = 'Lecture du fichier…';
+  try {
+    const r = await (await livres()).choisir(l, b.files[0]); await etatLivres();
+    const z = $('#pdf-' + r.cle), L = DB.livres[r.cle], dit = [];
+    if (r.cle !== l) dit.push(`C'était le ${L.court} : il est rangé ici.`);
+    if (!r.bon) dit.push(`Ce PDF a ${nf(r.n)} pages au lieu de ${nf(L.n)} : les renvois peuvent tomber à côté.`);
+    if (!r.garde) dit.push("Ton navigateur refuse de le garder : il faudra le choisir de nouveau la prochaine fois.");
+    if (dit.length) z?.insertAdjacentHTML('beforeend', `<p class="note small" role="status">${fr(dit.join(' '))}</p>`);
+  } catch { s.textContent = "Ce fichier ne s'ouvre pas. Il faut un PDF sans mot de passe."; b.value = ''; }
+});
 document.addEventListener('change', e => { const b = e.target; if (b.matches('input[data-a]')) A[b.dataset.a]?.(b); if (b.closest('#reglages')) majDispo(); });
-document.addEventListener('input', e => { if (e.target.id === 'cherche') chercher(e.target.value); });
-document.addEventListener('submit', e => { if (e.target.id !== 'reglages') return; e.preventDefault(); const r = lireReglages(); LS.set('choix', r); entrainer(blocs(q => libre(q) && (!r.ch.length || r.ch.includes(q.c))), r.n, r.ch.length === 1 ? (chap(r.ch[0]).court || chap(r.ch[0]).titre) : 'Entraînement', r.h); });
+document.addEventListener('input', e => { if (e.target.id === 'cherche') chercher(e.target.value); else if (e.target.id === 'mot') majDispo(); else if (e.target.dataset.som) sommaire(e.target.dataset.som, e.target.value); });
+document.addEventListener('submit', e => { if (e.target.id !== 'reglages') return; e.preventDefault(); const r = lireReglages(), { mot, ...garde } = r; LS.set('choix', garde); entrainer(choisis(r), r.n, mot ? `« ${$('#mot').value.trim()} »` : r.ch.length === 1 ? (chap(r.ch[0]).court || chap(r.ch[0]).titre) : 'Entraînement', r.h); });
 document.addEventListener('keydown', e => {
-  if (!ses || !/^#\/(seance|epreuve)/.test(location.hash) || e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input[type=search]')) return;
+  if (!ses || !/^#\/(seance|epreuve)/.test(location.hash) || e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input[type=search]') || $('dialog[open]')) return;
   const it = ses.items[ses.i], k = /^[1-5]$/.test(e.key) ? +e.key - 1 : LET.indexOf(e.key.toLowerCase());
   if (k >= 0 && e.key.length === 1 && !it.f) { const c = document.querySelectorAll('.opt input')[k]; if (c) { c.checked = !c.checked; A.coche(c); } e.preventDefault(); }
   else if (e.key === 'Enter' && !e.target.closest('button, a, summary')) { const b = [...document.querySelectorAll('.actions .btn')].pop(); b?.click(); e.preventDefault(); }
@@ -539,9 +628,9 @@ document.addEventListener('keydown', e => {
 addEventListener('hashchange', () => { confirmeRemplace = null; rendre(); });
 
 /* ---------- Démarrage ---------- */
-Promise.all(['questions', 'fiches', 'annales'].map(f => fetch(`data/${f}.json`).then(r => { if (!r.ok) throw new Error(f + ' ' + r.status); return r.json(); })))
-  .then(([d, f, a]) => {
-    DB = d; FI = f; AN = a;
+Promise.all(['questions', 'fiches', 'annales', 'verif'].map(f => fetch(`data/${f}.json`).then(r => { if (!r.ok) throw new Error(f + ' ' + r.status); return r.json(); })))
+  .then(([d, f, a, v]) => {
+    DB = d; FI = f; AN = a; VE = v;
     // une séance qui cite une question retirée depuis serait inutilisable
     const casse = l => l?.some(it => !DB.q[it.q] || it.o.some(i => !DB.q[it.q].p[i]));
     for (const t of ['exam', 'train']) if (casse(enc[t]?.items)) { enc[t] = null; LS.set(CLES[t], null); }
